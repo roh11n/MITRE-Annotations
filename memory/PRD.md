@@ -5,29 +5,33 @@ Build a web app from a Python-based Unified Behavioral Threat Hunting Pipeline (
 
 ## Architecture
 - **Frontend**: React 19 + Tailwind CSS + Shadcn UI + react-syntax-highlighter
-- **Backend**: FastAPI + Motor (async MongoDB) + scikit-learn + BeautifulSoup
+- **Backend**: FastAPI + Motor (async MongoDB) + scikit-learn + BeautifulSoup + pytesseract
 - **Database**: MongoDB (users, analyses, login_attempts collections)
 - **LLM**: OpenAI GPT-4o via Emergent LLM key + OpenRouter integration
 - **Auth**: JWT (httpOnly cookies) with bcrypt password hashing
+- **OCR**: Tesseract OCR + Pillow for image text extraction
 
 ## User Personas
 1. **Threat Hunter**: Primary user who ingests articles and generates detection queries
 2. **SOC Analyst**: Uses generated queries for platform-specific threat detection
 3. **Security Manager**: Reviews hypothesis collections and validation results
 
-## Core Requirements
+## Core Requirements (Static)
 - JWT authentication (register/login/logout)
-- Article ingestion (URL fetch + manual text paste)
+- Article ingestion (URL fetch + manual text paste + image OCR)
 - NLP analysis pipeline (TF-IDF TTP mapping, IOC extraction, entity recognition, behavioral extraction)
 - Hunting hypothesis generation with confidence scoring
-- LLM validation of hypotheses (OpenAI + OpenRouter)
+- LLM validation of hypotheses (single + bulk) via OpenAI + OpenRouter
 - Multi-platform query generation (Sigma, KQL/MDE, CrowdStrike LogScale, SentinelOne)
 - Excel/CSV export
+- Dashboard overview with aggregate statistics
 - Hypothesis collection view with search/filter
 - Query collection view with platform sub-menus
 - Analysis history with CRUD
 
-## What's Been Implemented (Jan 2026)
+## What's Been Implemented
+
+### Session 1 (Jan 2026) - MVP
 - Full JWT authentication with admin seeding and brute force protection
 - Complete NLP engine (TF-IDF, behavioral anchors, IOC regex, entity patterns)
 - 24 MITRE ATT&CK technique behavioral anchor queries across 4 platforms
@@ -36,30 +40,34 @@ Build a web app from a Python-based Unified Behavioral Threat Hunting Pipeline (
 - Excel/CSV export with multi-sheet workbook
 - Dark theme UI with Outfit/IBM Plex Sans/JetBrains Mono typography
 - Sidebar navigation with platform sub-menus
-- Split-screen auth page with cyber security background
+- Hypothesis & Query collection views
+- Analysis history
+- Settings page for LLM provider config
+
+### Session 2 (Jan 2026) - Feature Additions
+- **Dashboard Overview**: Aggregate statistics page with stat cards (analyses, hypotheses, queries, LLM score), Top TTPs bar chart, Tactic Distribution, Confidence Breakdown, Platform Queries grid, IOC Summary, Entity tags, Recent Analyses list
+- **Bulk LLM Validation**: "Validate All" button in hypotheses tab that validates all unvalidated hypotheses sequentially via OpenAI. Skips already-validated ones. Progress tracking in UI.
+- **Image OCR Support**: New "Image OCR" tab in New Analysis with drag-and-drop image upload. Uses Tesseract OCR + Pillow backend. Extracted text appended to analysis textarea.
 
 ## Testing Status
-- Backend: 94.7% (18/19 tests passed)
-- Frontend: 95% (all core features working)
-- Overall: 95%
+- Backend: 95.5% (21/22 tests passed)
+- Frontend: 100% (all features working)
+- Only failing test: URL ingestion (external network restriction in container)
 
 ## Backlog
-### P0 (Critical)
-- None remaining
-
 ### P1 (High)
-- Image OCR support for threat reports (pytesseract integration)
 - Batch URL ingestion (multiple articles at once)
-- Bulk LLM validation (validate all hypotheses at once)
+- Real-time analysis progress indicators
+- Hypothesis tagging and grouping
 
 ### P2 (Medium)
 - User roles and team workspaces
 - Custom MITRE technique corpus expansion
 - Query template customization per platform
 - Analysis comparison/diff view
+- STIX/TAXII feed integration
 
 ### Next Tasks
-- Add real-time analysis progress indicators
-- Implement hypothesis tagging and grouping
-- Add STIX/TAXII feed integration
-- Dashboard overview with aggregate stats
+- Shareable Hunt Packages (unique link with analysis + queries for team sharing)
+- Dashboard time-range filtering (last 7d/30d/all)
+- Bulk export across multiple analyses
