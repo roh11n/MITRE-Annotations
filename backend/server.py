@@ -307,73 +307,117 @@ async def ingest_url(req: IngestURLReq, request: Request):
 
 # --- Analysis Pipeline ---
 async def llm_generate_analysis(text, nlp_results, title):
-    """Use LLM to generate contextual hypotheses and detection queries.
-    Tries Claude first (better structured output), falls back to GPT-4o."""
-    ttps_str = ", ".join(f"{t[0]} (score:{t[1]})" for t in nlp_results.get("tfidf_ttps", [])[:10])
-    behaviors_str = "\n".join(f"- {b}" for b in nlp_results.get("behaviors", [])[:8])
+    """Use LLM to generate contextual hypotheses with embedded detection queries."""
+    ttps_str = ", ".join(f"{t[0]} (score:{t[1]})" for t in nlp_results.get("tfidf_ttps", [])[:12])
+    behaviors_str = "\n".join(f"- {b}" for b in nlp_results.get("behaviors", [])[:10])
     entities = nlp_results.get("entities", {})
     ents_str = ""
     if entities.get("malware_tool"):
         ents_str += f"Malware/Tools: {', '.join(entities['malware_tool'])}\n"
     if entities.get("threat_actor"):
         ents_str += f"Threat Actors: {', '.join(entities['threat_actor'])}\n"
-    cats = list(nlp_results.get("categories", {}).keys())[:5]
+    cats = list(nlp_results.get("categories", {}).keys())[:6]
     iocs = nlp_results.get("iocs", {})
     iocs_str = ""
     for itype, items in iocs.items():
         if items:
             iocs_str += f"  {itype}: {', '.join(items[:5])}\n"
 
-    prompt = f"""You are a senior threat hunter creating actionable hunting hypotheses from a threat intelligence report.
+    prompt = f"""You are a senior detection engineer and threat hunter. Analyze this threat intelligence report and produce hunting hypotheses with high-quality, behavior-based detection queries.
 
 ARTICLE TITLE: {title}
 
 ARTICLE TEXT:
-{text[:4000]}
+{text[:5000]}
 
 NLP-EXTRACTED CONTEXT:
-- MITRE ATT&CK TTPs detected: {ttps_str or 'None'}
+- MITRE ATT&CK TTPs: {ttps_str or 'None'}
 - Attack categories: {', '.join(cats) if cats else 'None'}
-- Key behaviors observed:
-{behaviors_str or '  None extracted'}
-{ents_str}
-- IOCs found:
+- Key behaviors:
+{behaviors_str or '  None'}
+{ents_str}- IOCs:
 {iocs_str or '  None'}
 
-Generate 3-8 hunting hypotheses based ONLY on specific behaviors from this article. Each hypothesis MUST include detection queries for all 4 SIEM platforms.
+## CORE RULES (MUST FOLLOW)
 
-QUERY FORMAT REQUIREMENTS:
-1. Sigma: Use proper YAML detection block format with selection conditions. Include logsource, detection (selection + condition), and level fields.
-2. KQL (Microsoft Defender for Endpoint): Use proper KQL syntax with DeviceProcessEvents, DeviceNetworkEvents, or DeviceRegistryEvents tables. Use where, has_any, contains, project, order by operators.
-3. CrowdStrike LogScale: Use #event_simpleName= filter syntax, pipe operators, regex matching with /pattern/i, and table() output.
-4. SentinelOne Deep Visibility: Use EventType filters, CONTAINS ANYCASE for field matching, pipe-separated columns output, and sort/limit.
+### DEDUPLICATION
+- Do NOT create duplicate or overlapping hypotheses
+- Merge similar behaviors into a single hypothesis
+- Each hypothesis = one UNIQUE attacker behavior or intent
 
-Each query must target the SPECIFIC indicators, processes, file paths, command-line patterns, or network behaviors described in the article — NOT generic patterns.
+### HYPOTHESIS COUNT
+- Depends on article complexity (minimum 3-5, no fixed upper limit)
+- More behaviors in article = more hypotheses
 
-Return ONLY valid JSON (no markdown fences, no commentary):
+### HYPOTHESIS STRUCTURE
+Each hypothesis MUST have:
+- "title": Concise descriptive title
+- "description": What to hunt for, specific to article behaviors
+- "why_it_matters": Detection logic reasoning — WHY this behavior is suspicious and what it indicates
+- "tactic": MITRE ATT&CK tactic
+- "technique_ids": Array of relevant MITRE technique IDs
+
+### QUERY GENERATION RULES (CRITICAL)
+
+AVOID:
+- Hardcoded exact filenames only (attackers rename binaries)
+- Overfitting to specific IOCs
+- Generic queries that match everything
+
+MUST INCLUDE:
+- Wildcards (e.g., *.exe, *.dll, *\\\\Temp\\\\*)
+- Behavior-based detection patterns
+- Parent-child process relationships where applicable
+- Command-line argument patterns (not exact strings)
+- Suspicious paths: Temp, AppData, ProgramData, Public, Downloads
+- LOLBins usage patterns
+- Registry key patterns where applicable
+- Network indicators where applicable
+
+DETECTION ENGINEERING MINDSET:
+- Attackers CAN rename binaries → detect by behavior not filename
+- Focus on execution patterns, suspicious arguments, abnormal parent processes, rare execution paths
+- Use wildcards and has_any/contains patterns
+
+BAD EXAMPLE (DO NOT DO THIS):
+  ProcessCommandLine == "powershell -enc ABCdef123..."
+
+GOOD EXAMPLE:
+  FileName in~ ("powershell.exe","pwsh.exe")
+  | where ProcessCommandLine has_any ("-enc","-EncodedCommand","FromBase64String","-nop","-w hidden")
+
+### QUERY FORMAT REQUIREMENTS
+
+1. **Sigma**: Full YAML with title, logsource (category, product), detection (selection with wildcards, condition), level, description
+2. **KQL** (MDE): DeviceProcessEvents/DeviceNetworkEvents/DeviceRegistryEvents tables. Use has_any, contains, matches regex, in~. Include project and order by.
+3. **CrowdStrike LogScale**: #event_simpleName= syntax, regex /pattern/i, wildcard *, table() output, sort()
+4. **SentinelOne Deep Visibility**: EventType filters, CONTAINS ANYCASE, pipe columns, sort/limit
+
+Return ONLY valid JSON (no markdown fences):
 {{
   "hypotheses": [
     {{
-      "title": "Concise title describing what to hunt for",
-      "text": "If [specific behavior from article] is observed in the environment, threat hunters should investigate [what to look for] because [why this matters based on the article context]",
+      "title": "Descriptive hunt title",
+      "description": "Detailed description of what to hunt for based on article behaviors",
+      "why_it_matters": "Detection reasoning — why this is suspicious and what attack stage it indicates",
       "tactic": "MITRE Tactic Name",
       "technique_ids": ["T1059.001"],
-      "confidence": "High",
+      "confidence": "High/Medium/Low",
       "confidence_score": 0.85,
-      "tags": ["tag1", "tag2"],
+      "tags": ["relevant-tag"],
       "queries": {{
-        "sigma": "title: Detection Title\\nlogsource:\\n  category: process_creation\\n  product: windows\\ndetection:\\n  sel:\\n    CommandLine|contains:\\n      - 'specific_indicator'\\n  condition: sel\\nlevel: high",
-        "kql": "DeviceProcessEvents\\n| where Timestamp > ago(7d)\\n| where ProcessCommandLine has_any (\\"indicator1\\",\\"indicator2\\")\\n| project Timestamp, DeviceName, AccountName, ProcessCommandLine\\n| order by Timestamp desc",
-        "crowdstrike": "#event_simpleName=ProcessRollup2\\n| CommandLine=/specific_pattern/i\\n| table([@timestamp,ComputerName,UserName,CommandLine])\\n| sort(@timestamp,order=desc)",
-        "sentinelone": "EventType = \\"Process Creation\\"\\n| TgtProcCmdLine CONTAINS ANYCASE \\"indicator\\"\\n| columns endpoint.name, event.time, TgtProcName, TgtProcCmdLine\\n| sort -event.time | head 500"
+        "sigma": "Full Sigma YAML rule with wildcards and behavioral patterns",
+        "kql": "Full KQL query with behavior-based detection",
+        "crowdstrike": "Full CrowdStrike LogScale query",
+        "sentinelone": "Full SentinelOne Deep Visibility query"
       }}
     }}
   ]
 }}"""
 
     models_to_try = [
-        ("anthropic", "claude-4-sonnet-20250514"),
         ("openai", "gpt-4o"),
+        ("anthropic", "claude-4-sonnet-20250514"),
     ]
 
     for provider, model in models_to_try:
@@ -382,7 +426,7 @@ Return ONLY valid JSON (no markdown fences, no commentary):
             chat = LlmChat(
                 api_key=os.environ.get("EMERGENT_LLM_KEY", ""),
                 session_id=str(uuid.uuid4()),
-                system_message="You are an expert threat intelligence analyst and threat hunter. You produce precise, actionable hunting hypotheses with syntactically correct platform-specific detection queries. Always return valid JSON only. IMPORTANT: In JSON string values, use \\\\n for newlines and properly escape all backslashes as \\\\."
+                system_message="You are a senior detection engineer. Produce precise hunting hypotheses with behavior-based detection queries. Return ONLY valid JSON. Escape backslashes properly in JSON strings."
             )
             chat.with_model(provider, model)
             logger.info(f"Generating hypotheses with {provider}/{model}")
@@ -392,19 +436,12 @@ Return ONLY valid JSON (no markdown fences, no commentary):
             if cleaned.startswith("```"):
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
-            # Fix common JSON escape issues from LLM output
-            # Fix invalid \escape sequences by replacing single backslashes that aren't valid escapes
-            def fix_json_escapes(s):
-                # Replace invalid escape sequences
-                s = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', s)
-                return s
-            cleaned = fix_json_escapes(cleaned)
+            cleaned = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', cleaned)
             m = re.search(r"\{.*\}", cleaned, re.DOTALL)
             if m:
                 try:
                     data = json.loads(m.group(0))
                 except json.JSONDecodeError:
-                    # More aggressive cleanup: try replacing all problematic escapes
                     raw = m.group(0)
                     raw = raw.replace('\\\n', '\\n').replace('\\\t', '\\t')
                     raw = re.sub(r'\\(?!["\\/bfnrtu{}])', r'\\\\', raw)
@@ -414,17 +451,26 @@ Return ONLY valid JSON (no markdown fences, no commentary):
                     logger.info(f"Generated {len(hyps)} hypotheses via {provider}/{model}")
                     return hyps, f"{provider}/{model}"
         except Exception as e:
-            logger.error(f"LLM generation failed with {provider}/{model}: {e}")
+            err_str = str(e)
+            logger.error(f"LLM generation failed with {provider}/{model}: {err_str}")
+            if "budget" in err_str.lower() or "exceeded" in err_str.lower():
+                raise HTTPException(402, "LLM API budget exceeded. Please go to Profile > Universal Key > Add Balance to top up your Emergent LLM key.")
             continue
 
     return None, None
 
 
 def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
-    """Structure LLM-generated hypotheses with proper IDs and NLP TTP tagging."""
+    """Structure LLM hypotheses with embedded queries and NLP TTP tagging."""
     hypotheses = []
     ttp_set = {t[0] for t in nlp_ttps}
+    seen_titles = set()
     for i, h in enumerate(llm_hyps):
+        title = h.get("title", f"Hypothesis {i+1}")
+        title_key = title.lower().strip()
+        if title_key in seen_titles:
+            continue
+        seen_titles.add(title_key)
         technique_ids = h.get("technique_ids", [])
         if not technique_ids and nlp_ttps:
             technique_ids = [nlp_ttps[min(i, len(nlp_ttps) - 1)][0]]
@@ -434,13 +480,21 @@ def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
         tags = list(set(h.get("tags", [])))
         for tid in technique_ids:
             if tid in ttp_set:
-                tags.append(f"nlp-confirmed")
+                tags.append("nlp-confirmed")
                 break
+        # Embed queries directly in hypothesis
+        raw_queries = h.get("queries", {})
+        queries = {}
+        for platform in ["sigma", "kql", "crowdstrike", "sentinelone"]:
+            q = raw_queries.get(platform, "")
+            if q and q.strip():
+                queries[platform] = q.strip()
         hyp_id = f"llm_{primary_tid}_{i}"
         hypotheses.append({
             "id": hyp_id,
-            "title": h.get("title", f"Hypothesis {i+1}"),
-            "text": h.get("text", ""),
+            "title": title,
+            "text": h.get("description", h.get("text", "")),
+            "why_it_matters": h.get("why_it_matters", ""),
             "tactic": tactic,
             "technique_id": primary_tid,
             "technique_ids": technique_ids,
@@ -448,6 +502,7 @@ def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
             "confidence": h.get("confidence", "Medium"),
             "confidence_score": float(h.get("confidence_score", 0.5)),
             "tags": list(set(tags)),
+            "queries": queries,
             "llm_validation": None,
             "source": "llm",
         })
@@ -455,29 +510,21 @@ def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
     return hypotheses
 
 
-def build_queries_from_llm(llm_hyps):
-    """Extract platform queries from LLM-generated hypotheses."""
+def flatten_queries_from_hypotheses(hypotheses):
+    """Build flat query list from hypothesis-embedded queries for collection views."""
     queries = []
-    seen = set()
-    for h in llm_hyps:
-        technique_ids = h.get("technique_ids", [])
-        primary_tid = technique_ids[0] if technique_ids else "T0000"
-        name, tactic = MITRE_NAMES.get(primary_tid, (primary_tid, h.get("tactic", "Unknown")))
-        q_data = h.get("queries", {})
-        for platform in ["sigma", "kql", "crowdstrike", "sentinelone"]:
-            query_text = q_data.get(platform, "")
-            if query_text and query_text.strip():
-                dedup_key = f"{primary_tid}_{platform}"
-                if dedup_key not in seen:
-                    seen.add(dedup_key)
-                    queries.append({
-                        "technique_id": primary_tid,
-                        "technique_name": name,
-                        "tactic": tactic,
-                        "platform": platform,
-                        "query": query_text.strip(),
-                        "source": "llm",
-                    })
+    for h in hypotheses:
+        for platform, query_text in h.get("queries", {}).items():
+            queries.append({
+                "technique_id": h["technique_id"],
+                "technique_name": h.get("technique_name", ""),
+                "tactic": h.get("tactic", ""),
+                "platform": platform,
+                "query": query_text,
+                "hypothesis_id": h["id"],
+                "hypothesis_title": h.get("title", ""),
+                "source": "llm",
+            })
     return queries
 
 
@@ -486,39 +533,23 @@ async def run_analysis(req: AnalyzeReq, request: Request):
     user = await get_current_user(request)
     nlp_results = run_full_analysis(req.text)
 
-    # Try LLM generation first
     llm_hyps, model_used = await llm_generate_analysis(req.text, nlp_results, req.title)
 
     if llm_hyps and len(llm_hyps) > 0:
         hypotheses = build_hypotheses_from_llm(llm_hyps, nlp_results["tfidf_ttps"])
-        queries = build_queries_from_llm(llm_hyps)
-        # Augment with behavioral anchor queries for any TTPs not covered by LLM
-        llm_tids = {q["technique_id"] for q in queries}
-        for ttp_pair in nlp_results["tfidf_ttps"]:
-            tid = ttp_pair[0]
-            if tid not in llm_tids:
-                from behavioral_anchors import BEHAVIORAL_ANCHORS
-                if tid in BEHAVIORAL_ANCHORS:
-                    for platform, query in BEHAVIORAL_ANCHORS[tid].items():
-                        name, tactic = MITRE_NAMES.get(tid, (tid, "Unknown"))
-                        queries.append({"technique_id": tid, "technique_name": name, "tactic": tactic, "platform": platform, "query": query, "source": "anchor"})
+        queries = flatten_queries_from_hypotheses(hypotheses)
         gen_source = "llm"
         gen_model = model_used or "unknown"
     else:
-        # Fallback to template-based generation
         hypotheses = generate_hypotheses(nlp_results["tfidf_ttps"], nlp_results["categories"])
         for h in hypotheses:
             h["tags"] = []
             h["title"] = f"{h['technique_name']} ({h['technique_id']})"
             h["technique_ids"] = [h["technique_id"]]
+            h["queries"] = {}
+            h["why_it_matters"] = ""
             h["source"] = "template"
-        ttp_ids = [t[0] for t in nlp_results["tfidf_ttps"]]
-        queries = get_all_queries_for_ttps(ttp_ids)
-        for q in queries:
-            name, tactic = MITRE_NAMES.get(q["technique_id"], (q["technique_id"], "Unknown"))
-            q["technique_name"] = name
-            q["tactic"] = tactic
-            q["source"] = "anchor"
+        queries = []
         gen_source = "template"
         gen_model = "none"
 
