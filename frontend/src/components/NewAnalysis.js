@@ -34,6 +34,8 @@ export default function NewAnalysis() {
         const status = e.response?.status;
         if (status === 403 || detail.includes('403')) {
           setError('This site is blocking automated access (403 Forbidden). Please copy the article text and paste it in the "Paste Text" tab instead.');
+        } else if (detail.includes('CAPTCHA') || detail.includes('bot protection')) {
+          setError(detail);
         } else {
           setError(detail || 'Failed to fetch URL. Check the URL and try again.');
         }

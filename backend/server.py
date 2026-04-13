@@ -196,114 +196,105 @@ async def refresh_token(request: Request, response: Response):
         raise HTTPException(401, "Invalid refresh token")
 
 # --- URL Ingestion ---
-@api_router.post("/analysis/ingest-url")
-async def ingest_url(req: IngestURLReq, request: Request):
-    await get_current_user(request)
-    if not BS4_OK:
-        raise HTTPException(500, "BeautifulSoup not available")
+async def _fetch_with_httpx(url):
+    """Fast path: fetch with httpx for normal sites."""
     import httpx
     user_agents = [
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
         "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
     ]
-    resp = None
-    last_error = None
     for attempt in range(3):
         try:
-            verify_ssl = attempt < 2
-            h = {
-                "User-Agent": user_agents[attempt % len(user_agents)],
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept-Encoding": "gzip, deflate",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-                "Referer": "https://www.google.com/",
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Site": "cross-site",
-                "Cache-Control": "max-age=0",
-            }
-            async with httpx.AsyncClient(follow_redirects=True, verify=verify_ssl, timeout=httpx.Timeout(60.0, connect=15.0), http2=False) as client:
-                resp = await client.get(req.url, headers=h)
-                if resp.status_code == 403 and attempt < 2:
-                    resp = None
+            h = {"User-Agent": user_agents[attempt], "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9", "Accept-Encoding": "gzip, deflate", "Referer": "https://www.google.com/", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site", "Cache-Control": "max-age=0"}
+            async with httpx.AsyncClient(follow_redirects=True, verify=attempt < 2, timeout=httpx.Timeout(45.0, connect=15.0)) as client:
+                resp = await client.get(url, headers=h)
+                if resp.status_code in (403, 202, 503) and attempt < 2:
                     await asyncio.sleep(2)
                     continue
                 resp.raise_for_status()
-                break
-        except httpx.HTTPStatusError as e:
-            last_error = f"Server returned {e.response.status_code}. The site may be blocking automated access."
-            if attempt < 2:
-                await asyncio.sleep(2)
-                continue
-        except (httpx.ConnectError, httpx.ConnectTimeout):
-            last_error = "Cannot connect to this URL. The site may be unreachable."
+                return resp.text
+        except Exception:
             if attempt < 2:
                 await asyncio.sleep(1)
-                continue
-        except httpx.TimeoutException:
-            last_error = "URL request timed out. The site may be very slow."
-            if attempt < 2:
-                await asyncio.sleep(1)
-                continue
-        except Exception as e:
-            last_error = f"Failed to fetch URL: {str(e)[:150]}"
-            if attempt < 2:
-                await asyncio.sleep(1)
-                continue
+    return None
 
-    if resp is None:
-        raise HTTPException(400, last_error or "Failed to fetch URL after all retries. Try pasting the article text manually.")
-
+async def _fetch_with_playwright(url):
+    """Fallback: use headless browser for bot-protected sites."""
     try:
-        soup = BeautifulSoup(resp.text, "lxml")
+        import os as _os
+        _os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/pw-browsers")
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            ctx = await browser.new_context(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36")
+            page = await ctx.new_page()
+            await page.goto(url, wait_until="networkidle", timeout=50000)
+            await page.wait_for_timeout(6000)
+            title = await page.title()
+            # Detect CAPTCHA/challenge pages
+            if any(kw in title.lower() for kw in ["challenge", "robot", "captcha", "verify", "checking"]):
+                await browser.close()
+                return None
+            html = await page.content()
+            await browser.close()
+            return html
+    except Exception as e:
+        logger.error(f"Playwright fetch failed: {e}")
+        return None
+
+def _extract_content(html):
+    """Extract title and text from HTML."""
+    try:
+        soup = BeautifulSoup(html, "lxml")
     except Exception:
-        soup = BeautifulSoup(resp.text, "html.parser")
-
-    # Extract title BEFORE decomposing any tags
+        soup = BeautifulSoup(html, "html.parser")
     title = "Untitled"
-    og_title = soup.find("meta", property="og:title")
-    if og_title and og_title.get("content"):
-        title = og_title["content"].strip()
+    og = soup.find("meta", property="og:title")
+    if og and og.get("content"):
+        title = og["content"].strip()
     else:
-        meta_title = soup.find("meta", attrs={"name": "title"})
-        if meta_title and meta_title.get("content"):
-            title = meta_title["content"].strip()
-        else:
-            h1 = soup.find("h1")
-            if h1:
-                title = h1.get_text(strip=True)
-            else:
-                title_tag = soup.find("title")
-                if title_tag:
-                    title = title_tag.get_text(strip=True)
-
+        for t in [soup.find("meta", attrs={"name": "title"}), soup.find("h1"), soup.find("title")]:
+            if t:
+                title = (t.get("content") if t.name == "meta" else t.get_text(strip=True)) or title
+                if title != "Untitled":
+                    break
     for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe", "svg"]):
         tag.decompose()
-    # Try multiple content selectors
     content = None
     for sel in ["article", '[role="main"]', ".post-content", ".entry-content", ".article-content",
-                ".blog-content", ".content-body", "main", ".main-content", "#content",
-                '[class*="article"]', '[class*="post"]', '[class*="blog"]', ".story-body"]:
+                ".td-post-content", ".tdb_single_content", ".blog-content", ".content-body",
+                "main", ".main-content", "#content", '[class*="article"]', '[class*="post-body"]']:
         content = soup.select_one(sel)
         if content and len(content.get_text()) > 500:
             break
     text = content.get_text(separator="\n", strip=True) if content else ""
-    # Fallback: paragraph-based extraction
     if len(text) < 200:
-        paragraphs = soup.find_all("p")
-        text = "\n".join(p.get_text(strip=True) for p in paragraphs if len(p.get_text(strip=True)) > 30)
-    # Last fallback: body text
+        text = "\n".join(p.get_text(strip=True) for p in soup.find_all("p") if len(p.get_text(strip=True)) > 30)
     if len(text) < 200:
         body = soup.find("body")
         if body:
             text = body.get_text(separator="\n", strip=True)
     text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    return title[:200], text[:50000]
+
+@api_router.post("/analysis/ingest-url")
+async def ingest_url(req: IngestURLReq, request: Request):
+    await get_current_user(request)
+    if not BS4_OK:
+        raise HTTPException(500, "BeautifulSoup not available")
+    # Try fast httpx first
+    html = await _fetch_with_httpx(req.url)
+    title, text = ("", "") if not html else _extract_content(html)
+    # If httpx failed or content too short, try Playwright
     if len(text) < 100:
-        raise HTTPException(400, "Content too short or could not extract meaningful text from this page. Try pasting the text manually.")
-    return {"title": title[:200], "text": text[:50000], "url": req.url}
+        logger.info(f"httpx got {len(text)} chars, trying Playwright for {req.url}")
+        html = await _fetch_with_playwright(req.url)
+        if html:
+            title, text = _extract_content(html)
+    if len(text) < 100:
+        raise HTTPException(400, "This site uses CAPTCHA/bot protection that cannot be bypassed automatically. Please open the article in your browser, copy the text, and paste it in the 'Paste Text' tab.")
+    return {"title": title, "text": text, "url": req.url}
 
 # --- Analysis Pipeline ---
 async def llm_generate_analysis(text, nlp_results, title):
@@ -970,6 +961,79 @@ async def export_csv(analysis_id: str, request: Request):
         writer.writerows(rows)
     buf.seek(0)
     return StreamingResponse(io.BytesIO(buf.getvalue().encode()), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename=th_agent_{analysis_id[:8]}.csv"})
+
+# --- Email Report ---
+class EmailReportReq(BaseModel):
+    recipient_email: str
+    analysis_id: str
+
+def _build_email_html(doc):
+    """Build a professional HTML email from analysis data."""
+    title = doc.get("title", "Threat Hunt Report")
+    model = doc.get("generation_model", "")
+    hyps = doc.get("hypotheses", [])
+    nlp = doc.get("nlp_results", {})
+    rows = ""
+    for i, h in enumerate(hyps, 1):
+        tids = ", ".join(h.get("technique_ids", [h.get("technique_id", "")]))
+        tags_html = " ".join(f'<span style="background:#1a3a5c;color:#60a5fa;padding:2px 6px;border-radius:3px;font-size:11px;margin-right:4px;">{t}</span>' for t in h.get("tags", []))
+        queries_html = ""
+        for p, q in h.get("queries", {}).items():
+            plabel = {"sigma": "Sigma", "kql": "KQL / MDE", "crowdstrike": "CrowdStrike LogScale", "sentinelone": "SentinelOne DV"}.get(p, p)
+            escaped = q.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            queries_html += f'<div style="margin-bottom:12px;"><div style="color:#60a5fa;font-size:12px;font-weight:600;margin-bottom:4px;">{plabel}</div><pre style="background:#0d1117;border:1px solid #30363d;padding:10px;border-radius:4px;color:#c9d1d9;font-size:11px;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-all;">{escaped}</pre></div>'
+        why = h.get("why_it_matters", "")
+        why_html = f'<div style="background:#1c1c1e;border-left:3px solid #f0ad4e;padding:8px 12px;margin:8px 0;border-radius:0 4px 4px 0;"><span style="color:#f0ad4e;font-size:11px;font-weight:600;">Detection Reasoning:</span><br/><span style="color:#adb5bd;font-size:12px;">{why}</span></div>' if why else ""
+        conf_color = "#28a745" if h.get("confidence") == "High" else "#ffc107" if h.get("confidence") == "Medium" else "#dc3545"
+        rows += f'''<div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:16px;">
+<h3 style="color:#ffffff;margin:0 0 8px 0;font-size:15px;">{i}. {h.get("title","")}</h3>
+<div style="margin-bottom:8px;"><span style="background:#0d1117;color:#58a6ff;padding:2px 8px;border-radius:3px;font-size:11px;margin-right:6px;">{tids}</span><span style="background:#0d1117;color:#8b949e;padding:2px 8px;border-radius:3px;font-size:11px;margin-right:6px;">{h.get("tactic","")}</span><span style="color:{conf_color};font-size:11px;font-weight:600;">{h.get("confidence","")} ({h.get("confidence_score",0):.2f})</span></div>
+<p style="color:#adb5bd;font-size:13px;line-height:1.6;margin:8px 0;">{h.get("text","")}</p>
+{why_html}
+{f'<div style="margin:8px 0;">{tags_html}</div>' if tags_html else ""}
+<div style="margin-top:12px;"><div style="color:#8b949e;font-size:12px;font-weight:600;margin-bottom:8px;border-bottom:1px solid #30363d;padding-bottom:4px;">DETECTION QUERIES</div>{queries_html}</div>
+</div>'''
+
+    iocs_html = ""
+    for itype, items in nlp.get("iocs", {}).items():
+        iocs_html += f'<div style="margin-bottom:8px;"><span style="color:#f0ad4e;font-size:11px;font-weight:600;text-transform:uppercase;">{itype}</span><br/><span style="color:#adb5bd;font-size:12px;font-family:monospace;">{", ".join(items[:10])}</span></div>'
+
+    return f'''<!DOCTYPE html><html><body style="background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:0;">
+<div style="max-width:800px;margin:0 auto;padding:24px;">
+<div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;margin-bottom:20px;">
+<h1 style="color:#ffffff;margin:0 0 4px 0;font-size:20px;">TH-Agent v3 Report</h1>
+<h2 style="color:#58a6ff;margin:0 0 8px 0;font-size:16px;">{title}</h2>
+<p style="color:#8b949e;font-size:12px;margin:0;">Generated by {model} | {len(hyps)} hypotheses | {doc.get("created_at","")[:10]}</p>
+</div>
+<h2 style="color:#ffffff;font-size:16px;margin-bottom:12px;">Hunting Hypotheses & Detection Queries</h2>
+{rows}
+{f'<div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-top:16px;"><h3 style="color:#ffffff;font-size:14px;margin:0 0 8px 0;">IOCs</h3>{iocs_html}</div>' if iocs_html else ""}
+<div style="text-align:center;padding:16px;color:#484f58;font-size:11px;">Generated by TH-Agent v3 Threat Hunting Pipeline</div>
+</div></body></html>'''
+
+@api_router.post("/analysis/{analysis_id}/email")
+async def email_report(analysis_id: str, req: EmailReportReq, request: Request):
+    user = await get_current_user(request)
+    doc = await db.analyses.find_one({"id": analysis_id, "user_id": str(user["_id"])}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Analysis not found")
+    resend_key = os.environ.get("RESEND_API_KEY", "")
+    if not resend_key:
+        raise HTTPException(400, "Email not configured. Add RESEND_API_KEY to backend .env")
+    import resend
+    resend.api_key = resend_key
+    sender = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
+    html = _build_email_html(doc)
+    try:
+        result = await asyncio.to_thread(resend.Emails.send, {
+            "from": sender,
+            "to": [req.recipient_email],
+            "subject": f"TH-Agent Report: {doc.get('title', 'Threat Hunt Report')}"[:100],
+            "html": html,
+        })
+        return {"status": "sent", "email_id": result.get("id", ""), "to": req.recipient_email}
+    except Exception as e:
+        raise HTTPException(500, f"Failed to send email: {str(e)[:200]}")
 
 # --- Health ---
 @api_router.get("/")

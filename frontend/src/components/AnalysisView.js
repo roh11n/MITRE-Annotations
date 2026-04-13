@@ -6,7 +6,7 @@ import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import {
   ArrowLeft, Download, Copy, Check, Loader2, Shield,
   AlertTriangle, Target, Brain, Tag, Zap, Sparkles,
-  ChevronDown, ChevronRight, Code, Info
+  ChevronDown, ChevronRight, Code, Info, Mail, Send
 } from 'lucide-react';
 
 const TACTIC_COLORS = {
@@ -135,6 +135,10 @@ export default function AnalysisView() {
   const [activeTab, setActiveTab] = useState('hypotheses');
   const [validating, setValidating] = useState(null);
   const [bulkValidating, setBulkValidating] = useState(false);
+  const [emailModal, setEmailModal] = useState(false);
+  const [emailAddr, setEmailAddr] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailStatus, setEmailStatus] = useState(null);
 
   const load = useCallback(async () => {
     try { const { data: d } = await api.get(`/analysis/${id}`); setData(d); } catch {}
@@ -170,6 +174,20 @@ export default function AnalysisView() {
     } catch {}
   };
 
+  const handleEmail = async () => {
+    if (!emailAddr.trim()) return;
+    setEmailSending(true);
+    setEmailStatus(null);
+    try {
+      await api.post(`/analysis/${id}/email`, { recipient_email: emailAddr.trim(), analysis_id: id });
+      setEmailStatus('sent');
+      setTimeout(() => { setEmailModal(false); setEmailStatus(null); setEmailAddr(''); }, 2000);
+    } catch (e) {
+      setEmailStatus(e.response?.data?.detail || 'Failed to send email');
+    }
+    setEmailSending(false);
+  };
+
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#007AFF]" size={24} /></div>;
   if (!data) return <div className="text-[#FF3B30] font-ibm">Analysis not found</div>;
 
@@ -192,10 +210,34 @@ export default function AnalysisView() {
           <p className="text-xs text-[#71717A] font-mono mt-0.5">{data.source_type} | {new Date(data.created_at).toLocaleString()}</p>
         </div>
         <div className="flex gap-2">
+          <button data-testid="email-report" onClick={() => setEmailModal(true)} className="bg-transparent border border-[#27272A] text-white px-3 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#161616] flex items-center gap-1.5"><Mail size={12} /> Email</button>
           <button data-testid="export-excel" onClick={() => handleExport('excel')} className="bg-transparent border border-[#27272A] text-white px-3 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#161616] flex items-center gap-1.5"><Download size={12} /> Excel</button>
           <button data-testid="export-csv" onClick={() => handleExport('csv')} className="bg-transparent border border-[#27272A] text-white px-3 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#161616] flex items-center gap-1.5"><Download size={12} /> CSV</button>
         </div>
       </div>
+
+      {emailModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setEmailModal(false)}>
+          <div className="bg-[#111111] border border-[#27272A] rounded-sm p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <h3 className="font-outfit text-base font-medium text-white mb-1">Email Report</h3>
+            <p className="text-xs text-[#71717A] font-ibm mb-4">Send hypotheses, descriptions, tactics, techniques, queries and detection reasoning in a formatted report</p>
+            <input data-testid="email-input" type="email" value={emailAddr} onChange={e => setEmailAddr(e.target.value)}
+              placeholder="recipient@example.com" className="w-full bg-[#050505] border border-[#27272A] text-white px-3 py-2.5 rounded-sm font-mono text-sm focus:border-[#007AFF] outline-none mb-4"
+              onKeyDown={e => { if (e.key === 'Enter') handleEmail(); }}
+            />
+            {emailStatus === 'sent' && <p className="text-[#32D74B] text-xs font-ibm mb-3 flex items-center gap-1"><Check size={12} /> Report sent successfully!</p>}
+            {emailStatus && emailStatus !== 'sent' && <p className="text-[#FF3B30] text-xs font-ibm mb-3">{emailStatus}</p>}
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setEmailModal(false)} className="text-[#71717A] px-3 py-1.5 text-xs font-ibm hover:text-white">Cancel</button>
+              <button data-testid="send-email-button" onClick={handleEmail} disabled={emailSending || !emailAddr.trim()}
+                className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-1.5">
+                {emailSending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                {emailSending ? 'Sending...' : 'Send Report'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex gap-1 mb-6 border-b border-[#27272A] pb-px">
         {tabs.map(t => (
