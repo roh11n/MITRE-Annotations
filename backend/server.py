@@ -1019,7 +1019,7 @@ async def email_report(analysis_id: str, req: EmailReportReq, request: Request):
         raise HTTPException(404, "Analysis not found")
     resend_key = os.environ.get("RESEND_API_KEY", "")
     if not resend_key:
-        raise HTTPException(400, "Email not configured. Add RESEND_API_KEY to backend .env")
+        raise HTTPException(400, "Email sending is not configured yet. To enable: sign up at resend.com, get an API key, and add RESEND_API_KEY to backend .env file.")
     import resend
     resend.api_key = resend_key
     sender = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
