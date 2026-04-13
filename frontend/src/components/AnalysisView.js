@@ -52,6 +52,8 @@ export default function AnalysisView() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
   const [validating, setValidating] = useState(null);
+  const [bulkValidating, setBulkValidating] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
 
   const load = useCallback(async () => {
     try {
@@ -73,6 +75,28 @@ export default function AnalysisView() {
       }));
     } catch { /* ignore */ }
     setValidating(null);
+  };
+
+  const validateAll = async () => {
+    const unvalidated = (data?.hypotheses || []).filter(h => !h.llm_validation);
+    if (!unvalidated.length) return;
+    setBulkValidating(true);
+    setBulkProgress({ done: 0, total: unvalidated.length });
+    try {
+      const { data: result } = await api.post(`/analysis/${id}/validate-all`, { provider: 'openai' });
+      if (result?.results) {
+        setData(prev => {
+          const updated = { ...prev };
+          updated.hypotheses = prev.hypotheses.map(h => {
+            const r = result.results.find(r => r.id === h.id);
+            return r?.validation ? { ...h, llm_validation: r.validation } : h;
+          });
+          return updated;
+        });
+        setBulkProgress({ done: result.validated || 0, total: unvalidated.length });
+      }
+    } catch { /* ignore */ }
+    setBulkValidating(false);
   };
 
   const handleExport = async (fmt) => {
@@ -191,6 +215,26 @@ export default function AnalysisView() {
 
       {activeTab === 'hypotheses' && (
         <div className="space-y-3">
+          {(() => {
+            const unvalidated = (data.hypotheses || []).filter(h => !h.llm_validation);
+            return unvalidated.length > 0 && (
+              <div className="flex items-center justify-between bg-[#111111] border border-[#27272A] px-4 py-3 rounded-sm mb-1">
+                <div>
+                  <span className="text-sm text-white font-ibm">{unvalidated.length} unvalidated hypothesis{unvalidated.length > 1 ? 'es' : ''}</span>
+                  {bulkValidating && <span className="text-xs text-[#71717A] font-mono ml-3">Processing...</span>}
+                </div>
+                <button
+                  data-testid="validate-all-button"
+                  onClick={validateAll}
+                  disabled={bulkValidating}
+                  className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-2"
+                >
+                  {bulkValidating ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />}
+                  {bulkValidating ? `Validating...` : 'Validate All'}
+                </button>
+              </div>
+            );
+          })()}
           {(data.hypotheses || []).map(h => (
             <div key={h.id} data-testid={`hypothesis-${h.id}`} className="bg-[#111111] border border-[#27272A] p-4 rounded-sm hover:border-[#3F3F46] transition-colors">
               <div className="flex items-start justify-between gap-4 mb-2">

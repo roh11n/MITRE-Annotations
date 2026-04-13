@@ -36,7 +36,7 @@ export default function AnalysisHistory() {
         <div className="text-center py-16">
           <FileText size={32} className="text-[#27272A] mx-auto mb-4" />
           <p className="text-[#71717A] font-ibm mb-4">No analyses yet</p>
-          <Link to="/app" className="bg-[#007AFF] text-white px-4 py-2 rounded-sm text-sm font-ibm hover:bg-[#0066D6]" data-testid="start-analysis-link">
+          <Link to="/app/new" className="bg-[#007AFF] text-white px-4 py-2 rounded-sm text-sm font-ibm hover:bg-[#0066D6]" data-testid="start-analysis-link">
             Start your first analysis
           </Link>
         </div>

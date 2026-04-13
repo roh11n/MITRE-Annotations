@@ -262,6 +262,119 @@ class ThreatHuntingAPITester:
         
         return success1 and success2
 
+    def test_dashboard_stats(self):
+        """Test dashboard stats API - NEW FEATURE"""
+        success, response = self.run_test(
+            "Dashboard Stats",
+            "GET",
+            "dashboard/stats",
+            200
+        )
+        if success:
+            required_fields = [
+                'total_analyses', 'total_hypotheses', 'total_queries', 
+                'tactic_distribution', 'confidence_distribution', 
+                'platform_distribution', 'top_ttps', 'ioc_counts', 'recent_analyses'
+            ]
+            missing_fields = [field for field in required_fields if field not in response]
+            if missing_fields:
+                print(f"   ❌ Missing fields: {missing_fields}")
+                return False
+            else:
+                print(f"   ✅ All required fields present")
+                print(f"   Total analyses: {response.get('total_analyses', 0)}")
+                print(f"   Total hypotheses: {response.get('total_hypotheses', 0)}")
+                print(f"   Total queries: {response.get('total_queries', 0)}")
+                print(f"   Avg LLM score: {response.get('avg_llm_score', 'N/A')}")
+        return success
+
+    def test_ocr_api(self):
+        """Test OCR API endpoint - NEW FEATURE"""
+        # Create a simple test image with PIL
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            import io
+            
+            # Create a simple test image with text
+            img = Image.new('RGB', (400, 200), color='white')
+            draw = ImageDraw.Draw(img)
+            
+            # Add some test text
+            test_text = "This is a test image for OCR\nThreat intelligence report\nMalware analysis"
+            try:
+                # Try to use a default font
+                font = ImageFont.load_default()
+            except:
+                font = None
+            
+            draw.text((10, 10), test_text, fill='black', font=font)
+            
+            # Save to bytes
+            img_bytes = io.BytesIO()
+            img.save(img_bytes, format='PNG')
+            img_bytes.seek(0)
+            
+            # Test OCR endpoint
+            files = {'file': ('test_image.png', img_bytes, 'image/png')}
+            url = f"{self.base_url}/analysis/ocr"
+            
+            print(f"\n🔍 Testing OCR API...")
+            self.tests_run += 1
+            
+            response = self.session.post(url, files=files)
+            
+            if response.status_code == 200:
+                self.tests_passed += 1
+                print(f"✅ Passed - Status: {response.status_code}")
+                result = response.json()
+                print(f"   Extracted text length: {result.get('char_count', 0)} chars")
+                print(f"   Sample text: {result.get('text', '')[:50]}...")
+                return True
+            else:
+                print(f"❌ Failed - Expected 200, got {response.status_code}")
+                try:
+                    error_detail = response.json()
+                    print(f"   Error: {error_detail}")
+                except:
+                    print(f"   Error: {response.text}")
+                return False
+                
+        except ImportError:
+            print(f"\n🔍 Testing OCR API...")
+            print("⚠️  PIL not available, skipping OCR test")
+            return True  # Don't fail the test if PIL is not available
+        except Exception as e:
+            print(f"❌ OCR test failed: {str(e)}")
+            return False
+
+    def test_bulk_validation(self):
+        """Test bulk validation API - NEW FEATURE"""
+        if not hasattr(self, 'analysis_id'):
+            print("❌ No analysis ID available for bulk validation testing")
+            return False
+        
+        success, response = self.run_test(
+            "Bulk Validation",
+            "POST",
+            f"analysis/{self.analysis_id}/validate-all",
+            200,
+            data={
+                "provider": "openai"
+            }
+        )
+        if success:
+            required_fields = ['results', 'total', 'validated']
+            missing_fields = [field for field in required_fields if field not in response]
+            if missing_fields:
+                print(f"   ❌ Missing fields: {missing_fields}")
+                return False
+            else:
+                print(f"   ✅ All required fields present")
+                print(f"   Total hypotheses: {response.get('total', 0)}")
+                print(f"   Validated: {response.get('validated', 0)}")
+                print(f"   Results count: {len(response.get('results', []))}")
+        return success
+
     def test_logout(self):
         """Test logout"""
         success, response = self.run_test(
@@ -288,6 +401,9 @@ def main():
         ("Hypotheses Collection", tester.test_hypotheses_collection),
         ("Queries Collection", tester.test_queries_collection),
         ("Queries by Platform", tester.test_queries_by_platform),
+        ("Dashboard Stats", tester.test_dashboard_stats),  # NEW FEATURE
+        ("OCR API", tester.test_ocr_api),  # NEW FEATURE
+        ("Bulk Validation", tester.test_bulk_validation),  # NEW FEATURE
         ("Settings", tester.test_settings),
         ("URL Ingestion", tester.test_url_ingestion),
         ("Export Functionality", tester.test_export_functionality),

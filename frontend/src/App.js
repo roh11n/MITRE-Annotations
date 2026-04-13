@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import AuthPage from '@/components/AuthPage';
 import Layout from '@/components/Layout';
+import Dashboard from '@/components/Dashboard';
 import NewAnalysis from '@/components/NewAnalysis';
 import AnalysisView from '@/components/AnalysisView';
 import AnalysisHistory from '@/components/AnalysisHistory';
@@ -38,7 +39,8 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<AuthRoute />} />
       <Route path="/app" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-        <Route index element={<NewAnalysis />} />
+        <Route index element={<Dashboard />} />
+        <Route path="new" element={<NewAnalysis />} />
         <Route path="analysis/:id" element={<AnalysisView />} />
         <Route path="history" element={<AnalysisHistory />} />
         <Route path="hypotheses" element={<HypothesisCollection />} />

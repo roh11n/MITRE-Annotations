@@ -3,16 +3,24 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, UploadFile, File
 from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from bson import ObjectId
-import os, logging, uuid, json, re, io
+import os
+import logging
+import uuid
+import json
+import re
+import io
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 from pydantic import BaseModel
-import bcrypt, jwt, requests
+import bcrypt
+import jwt
+import requests
+import asyncio
 
 from nlp_engine import run_full_analysis, generate_hypotheses, MITRE_NAMES
 from behavioral_anchors import get_all_queries_for_ttps, get_behavioral_queries
@@ -29,6 +37,13 @@ try:
     EXCEL_OK = True
 except ImportError:
     EXCEL_OK = False
+
+try:
+    from PIL import Image
+    import pytesseract
+    OCR_OK = True
+except ImportError:
+    OCR_OK = False
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -368,6 +383,162 @@ Return ONLY valid JSON:
 
     await db.analyses.update_one({"id": analysis_id}, {"$set": {f"hypotheses.{hyp_idx}.llm_validation": validation}})
     return validation
+
+# --- Bulk LLM Validation ---
+@api_router.post("/analysis/{analysis_id}/validate-all")
+async def validate_all_hypotheses(analysis_id: str, req: ValidateHypReq, request: Request):
+    user = await get_current_user(request)
+    doc = await db.analyses.find_one({"id": analysis_id, "user_id": str(user["_id"])})
+    if not doc:
+        raise HTTPException(404, "Analysis not found")
+    article_text = doc.get("text_full", doc.get("text_preview", ""))
+    results = []
+    provider = req.provider or "openai"
+    or_key = None
+    if provider == "openrouter":
+        or_key = req.openrouter_key
+        if not or_key:
+            user_doc = await db.users.find_one({"_id": ObjectId(user["_id"])})
+            or_key = (user_doc or {}).get("settings", {}).get("openrouter_key", "")
+        if not or_key:
+            raise HTTPException(400, "OpenRouter API key not configured. Go to Settings.")
+    for i, hyp in enumerate(doc.get("hypotheses", [])):
+        if hyp.get("llm_validation"):
+            results.append({"id": hyp["id"], "validation": hyp["llm_validation"], "skipped": True})
+            continue
+        sigma_q = get_behavioral_queries([hyp["technique_id"]], "sigma")
+        kql_q = get_behavioral_queries([hyp["technique_id"]], "kql")
+        prompt = f"""You are a senior threat hunter. Validate whether the hypothesis and queries accurately match the article behaviors.
+
+ARTICLE TITLE: {doc.get('title', '')}
+ARTICLE TEXT:
+{article_text[:2000]}
+
+HYPOTHESIS ({hyp['technique_id']} - {hyp['technique_name']} - {hyp['tactic']}):
+{hyp['text']}
+
+SIGMA QUERY:
+{sigma_q[0]['query'][:600] if sigma_q else 'No anchor available'}
+
+KQL QUERY:
+{kql_q[0]['query'][:600] if kql_q else 'No anchor available'}
+
+Return ONLY valid JSON:
+{{"hypothesis_correct": "Yes/No/Partially", "queries_correct": "Yes/No/Partially", "validation_score": 0.0, "feedback": "one sentence"}}"""
+
+        validation = {"status": "Failed", "score": 0.0, "feedback": "Validation failed", "hypothesis_correct": "Unknown", "queries_correct": "Unknown"}
+        try:
+            if provider == "openai":
+                from emergentintegrations.llm.chat import LlmChat, UserMessage
+                chat = LlmChat(api_key=os.environ.get("EMERGENT_LLM_KEY", ""), session_id=str(uuid.uuid4()), system_message="You are a senior threat hunter.")
+                chat.with_model("openai", "gpt-4o")
+                resp_text = await chat.send_message(UserMessage(text=prompt))
+            else:
+                model = req.openrouter_model or "openai/gpt-oss-120b:free"
+                resp = requests.post("https://openrouter.ai/api/v1/chat/completions", headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"}, json={"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "max_tokens": 300}, timeout=60)
+                resp.raise_for_status()
+                resp_text = resp.json()["choices"][0]["message"]["content"]
+            m = re.search(r"\{.*\}", resp_text, re.DOTALL)
+            if m:
+                d = json.loads(m.group(0))
+                validation = {"status": "Validated", "score": float(d.get("validation_score", 0.5)), "feedback": d.get("feedback", ""), "hypothesis_correct": d.get("hypothesis_correct", "Unknown"), "queries_correct": d.get("queries_correct", "Unknown")}
+        except Exception as e:
+            logger.error(f"Bulk validation error for {hyp['id']}: {e}")
+            validation["feedback"] = str(e)[:200]
+        await db.analyses.update_one({"id": analysis_id}, {"$set": {f"hypotheses.{i}.llm_validation": validation}})
+        results.append({"id": hyp["id"], "validation": validation, "skipped": False})
+        await asyncio.sleep(0.5)
+    return {"results": results, "total": len(results), "validated": sum(1 for r in results if not r.get("skipped"))}
+
+# --- Dashboard Stats ---
+@api_router.get("/dashboard/stats")
+async def get_dashboard_stats(request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+    cursor = db.analyses.find({"user_id": uid}, {"_id": 0, "text_full": 0, "text_preview": 0})
+    analyses = await cursor.to_list(200)
+    total_analyses = len(analyses)
+    total_hypotheses = 0
+    validated_hypotheses = 0
+    total_queries = 0
+    total_ttps = 0
+    tactic_counts = {}
+    confidence_counts = {"High": 0, "Medium": 0, "Low": 0}
+    platform_counts = {"sigma": 0, "kql": 0, "crowdstrike": 0, "sentinelone": 0}
+    avg_llm_scores = []
+    ttp_freq = {}
+    recent_analyses = []
+    all_ioc_counts = {"ipv4": 0, "domain": 0, "url": 0, "md5": 0, "sha256": 0, "email": 0, "cve": 0, "mitre_tid": 0, "reg_key": 0}
+    entity_counts = {"malware_tool": set(), "threat_actor": set()}
+
+    for a in analyses:
+        nlp = a.get("nlp_results", {})
+        hyps = a.get("hypotheses", [])
+        queries = a.get("queries", [])
+        total_hypotheses += len(hyps)
+        total_queries += len(queries)
+        total_ttps += len(nlp.get("tfidf_ttps", []))
+        for ttp_pair in nlp.get("tfidf_ttps", []):
+            tid = ttp_pair[0]
+            ttp_freq[tid] = ttp_freq.get(tid, 0) + 1
+        for h in hyps:
+            confidence_counts[h.get("confidence", "Low")] = confidence_counts.get(h.get("confidence", "Low"), 0) + 1
+            tactic_counts[h.get("tactic", "Unknown")] = tactic_counts.get(h.get("tactic", "Unknown"), 0) + 1
+            if h.get("llm_validation"):
+                validated_hypotheses += 1
+                if h["llm_validation"].get("score") is not None:
+                    avg_llm_scores.append(h["llm_validation"]["score"])
+        for q in queries:
+            p = q.get("platform", "")
+            if p in platform_counts:
+                platform_counts[p] += 1
+        for ioc_type, items in nlp.get("iocs", {}).items():
+            if ioc_type in all_ioc_counts:
+                all_ioc_counts[ioc_type] += len(items)
+        for ent_type, items in nlp.get("entities", {}).items():
+            if ent_type in entity_counts:
+                entity_counts[ent_type].update(items)
+        recent_analyses.append({"id": a["id"], "title": a.get("title", ""), "created_at": a.get("created_at", ""), "ttp_count": len(nlp.get("tfidf_ttps", [])), "hyp_count": len(hyps), "query_count": len(queries)})
+
+    recent_analyses.sort(key=lambda x: x["created_at"], reverse=True)
+    top_ttps = sorted(ttp_freq.items(), key=lambda x: x[1], reverse=True)[:10]
+
+    return {
+        "total_analyses": total_analyses,
+        "total_hypotheses": total_hypotheses,
+        "validated_hypotheses": validated_hypotheses,
+        "total_queries": total_queries,
+        "total_ttps": total_ttps,
+        "avg_llm_score": round(sum(avg_llm_scores) / len(avg_llm_scores), 3) if avg_llm_scores else 0,
+        "tactic_distribution": tactic_counts,
+        "confidence_distribution": confidence_counts,
+        "platform_distribution": platform_counts,
+        "top_ttps": [{"id": t[0], "name": MITRE_NAMES.get(t[0], (t[0], ""))[0], "count": t[1]} for t in top_ttps],
+        "ioc_counts": {k: v for k, v in all_ioc_counts.items() if v > 0},
+        "entities": {"malware_tool": list(entity_counts["malware_tool"]), "threat_actor": list(entity_counts["threat_actor"])},
+        "recent_analyses": recent_analyses[:5],
+    }
+
+# --- Image OCR ---
+@api_router.post("/analysis/ocr")
+async def extract_text_from_image(request: Request, file: UploadFile = File(...)):
+    await get_current_user(request)
+    if not OCR_OK:
+        raise HTTPException(500, "OCR not available. pytesseract or Pillow not installed.")
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(400, "File must be an image (PNG, JPG, etc.)")
+    try:
+        contents = await file.read()
+        image = Image.open(io.BytesIO(contents))
+        text = pytesseract.image_to_string(image)
+        text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+        if len(text) < 20:
+            raise HTTPException(400, "Could not extract meaningful text from image. Try a clearer screenshot.")
+        return {"text": text, "char_count": len(text), "filename": file.filename}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"OCR processing failed: {str(e)[:200]}")
 
 # --- Settings ---
 @api_router.get("/settings")

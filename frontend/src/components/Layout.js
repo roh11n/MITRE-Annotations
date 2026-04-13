@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   Shield, Plus, History, Lightbulb, Code, Settings, LogOut,
-  ChevronDown, Menu, X
+  ChevronDown, Menu, X, LayoutDashboard
 } from 'lucide-react';
 
 const platforms = [
@@ -51,7 +51,8 @@ export default function Layout() {
       </div>
 
       <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-        <NavItem to="/app" icon={Plus} label="New Analysis" end />
+        <NavItem to="/app" icon={LayoutDashboard} label="Dashboard" end />
+        <NavItem to="/app/new" icon={Plus} label="New Analysis" />
         <NavItem to="/app/history" icon={History} label="History" />
         <NavItem to="/app/hypotheses" icon={Lightbulb} label="Hypotheses" />
 

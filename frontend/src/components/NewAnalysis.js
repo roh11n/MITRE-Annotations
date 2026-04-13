@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { Globe, FileText, Loader2, ArrowRight, AlertCircle } from 'lucide-react';
+import { Globe, FileText, Loader2, ArrowRight, AlertCircle, ImageIcon, Upload } from 'lucide-react';
 
 export default function NewAnalysis() {
   const { api } = useAuth();
@@ -12,7 +12,10 @@ export default function NewAnalysis() {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [fetchLoading, setFetchLoading] = useState(false);
+  const [ocrLoading, setOcrLoading] = useState(false);
   const [error, setError] = useState('');
+  const [ocrFile, setOcrFile] = useState(null);
+  const fileRef = useRef(null);
 
   const handleFetchURL = async () => {
     if (!url.trim()) return;
@@ -27,6 +30,24 @@ export default function NewAnalysis() {
       setError(e.response?.data?.detail || 'Failed to fetch URL');
     }
     setFetchLoading(false);
+  };
+
+  const handleOCR = async () => {
+    if (!ocrFile) return;
+    setOcrLoading(true);
+    setError('');
+    try {
+      const formData = new FormData();
+      formData.append('file', ocrFile);
+      const { data } = await api.post('/analysis/ocr', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setText(prev => prev ? prev + '\n\n' + data.text : data.text);
+      if (!title) setTitle(`OCR: ${ocrFile.name}`);
+      setTab('text');
+      setOcrFile(null);
+    } catch (e) {
+      setError(e.response?.data?.detail || 'OCR extraction failed');
+    }
+    setOcrLoading(false);
   };
 
   const handleAnalyze = async () => {
@@ -67,6 +88,13 @@ export default function NewAnalysis() {
         >
           <Globe size={14} /> Fetch URL
         </button>
+        <button
+          data-testid="tab-ocr"
+          onClick={() => setTab('ocr')}
+          className={`px-4 py-2 text-sm font-ibm rounded-sm transition-colors flex items-center gap-2 ${tab === 'ocr' ? 'bg-[#111111] text-white border border-[#3F3F46]' : 'text-[#A1A1AA] hover:text-white border border-transparent'}`}
+        >
+          <ImageIcon size={14} /> Image OCR
+        </button>
       </div>
 
       {tab === 'url' && (
@@ -89,6 +117,43 @@ export default function NewAnalysis() {
               Fetch
             </button>
           </div>
+        </div>
+      )}
+
+      {tab === 'ocr' && (
+        <div className="mb-6 space-y-3">
+          <div
+            onClick={() => fileRef.current?.click()}
+            onDragOver={e => { e.preventDefault(); e.stopPropagation(); }}
+            onDrop={e => { e.preventDefault(); e.stopPropagation(); const f = e.dataTransfer.files[0]; if (f && f.type.startsWith('image/')) setOcrFile(f); }}
+            className="border-2 border-dashed border-[#27272A] hover:border-[#3F3F46] rounded-sm p-8 text-center cursor-pointer transition-colors bg-[#0A0A0A]"
+            data-testid="ocr-dropzone"
+          >
+            <Upload size={24} className="mx-auto text-[#71717A] mb-3" />
+            <p className="text-sm text-[#A1A1AA] font-ibm mb-1">
+              {ocrFile ? ocrFile.name : 'Drop a screenshot or click to upload'}
+            </p>
+            <p className="text-[10px] text-[#71717A] font-mono">PNG, JPG, JPEG supported</p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              data-testid="ocr-file-input"
+              onChange={e => { if (e.target.files[0]) setOcrFile(e.target.files[0]); }}
+            />
+          </div>
+          {ocrFile && (
+            <button
+              data-testid="ocr-extract-button"
+              onClick={handleOCR}
+              disabled={ocrLoading}
+              className="bg-[#007AFF] text-white px-4 py-2.5 rounded-sm font-ibm text-sm hover:bg-[#0066D6] transition-colors disabled:opacity-50 flex items-center gap-2"
+            >
+              {ocrLoading ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />}
+              {ocrLoading ? 'Extracting text...' : 'Extract Text from Image'}
+            </button>
+          )}
         </div>
       )}
 
