@@ -1,73 +1,59 @@
 # TH-Agent v3 - Product Requirements Document
 
 ## Original Problem Statement
-Build a web app from a Python-based Unified Behavioral Threat Hunting Pipeline (TH-Agent v3) that ingests threat intelligence articles, performs NLP/TF-IDF analysis for MITRE ATT&CK TTP mapping, generates hunting hypotheses, validates them via LLM, and exports multi-platform detection queries.
+Build a web app from a Python-based Unified Behavioral Threat Hunting Pipeline (TH-Agent v3).
 
 ## Architecture
 - **Frontend**: React 19 + Tailwind CSS + Shadcn UI + react-syntax-highlighter
 - **Backend**: FastAPI + Motor (async MongoDB) + scikit-learn + BeautifulSoup + pytesseract
-- **Database**: MongoDB (users, analyses, login_attempts collections)
-- **LLM**: OpenAI GPT-4o via Emergent LLM key + OpenRouter integration
-- **Auth**: JWT (httpOnly cookies) with bcrypt password hashing
-- **OCR**: Tesseract OCR + Pillow for image text extraction
+- **Database**: MongoDB (users, analyses, login_attempts)
+- **LLM**: OpenAI GPT-4o via Emergent LLM key + OpenRouter
+- **Auth**: JWT (httpOnly cookies) + bcrypt
+- **OCR**: Tesseract OCR + Pillow
 
-## User Personas
-1. **Threat Hunter**: Primary user who ingests articles and generates detection queries
-2. **SOC Analyst**: Uses generated queries for platform-specific threat detection
-3. **Security Manager**: Reviews hypothesis collections and validation results
-
-## Core Requirements (Static)
-- JWT authentication (register/login/logout)
-- Article ingestion (URL fetch + manual text paste + image OCR)
-- NLP analysis pipeline (TF-IDF TTP mapping, IOC extraction, entity recognition, behavioral extraction)
-- Hunting hypothesis generation with confidence scoring
-- LLM validation of hypotheses (single + bulk) via OpenAI + OpenRouter
-- Multi-platform query generation (Sigma, KQL/MDE, CrowdStrike LogScale, SentinelOne)
-- Excel/CSV export
-- Dashboard overview with aggregate statistics
-- Hypothesis collection view with search/filter
-- Query collection view with platform sub-menus
-- Analysis history with CRUD
+## Analysis Pipeline (Redesigned Session 3)
+```
+Article Text
+    |
+    +---> NLP Engine (TF-IDF TTP mapping, IOC extraction, entity recognition, behavior extraction, keyword analysis)
+    |
+    +---> LLM Generation (GPT-4o)
+           Input: article text + NLP TTPs + behaviors + entities
+           Output: Contextual hypotheses (with titles, tags, technique mappings)
+                   Platform-specific queries (Sigma, KQL, CrowdStrike, SentinelOne)
+           Fallback: Template-based generation if LLM fails
+```
 
 ## What's Been Implemented
 
-### Session 1 (Jan 2026) - MVP
-- Full JWT authentication with admin seeding and brute force protection
-- Complete NLP engine (TF-IDF, behavioral anchors, IOC regex, entity patterns)
-- 24 MITRE ATT&CK technique behavioral anchor queries across 4 platforms
-- Analysis pipeline: ingest -> NLP extraction -> hypothesis generation -> query mapping
-- LLM validation via OpenAI GPT-4o (Emergent key) + OpenRouter support
-- Excel/CSV export with multi-sheet workbook
-- Dark theme UI with Outfit/IBM Plex Sans/JetBrains Mono typography
-- Sidebar navigation with platform sub-menus
-- Hypothesis & Query collection views
-- Analysis history
-- Settings page for LLM provider config
+### Session 1 - MVP
+- JWT auth, NLP engine, 24 MITRE behavioral anchors, analysis pipeline, LLM validation, export, dark theme UI, sidebar nav, collections
 
-### Session 2 (Jan 2026) - Feature Additions
-- **Dashboard Overview**: Aggregate statistics page with stat cards (analyses, hypotheses, queries, LLM score), Top TTPs bar chart, Tactic Distribution, Confidence Breakdown, Platform Queries grid, IOC Summary, Entity tags, Recent Analyses list
-- **Bulk LLM Validation**: "Validate All" button in hypotheses tab that validates all unvalidated hypotheses sequentially via OpenAI. Skips already-validated ones. Progress tracking in UI.
-- **Image OCR Support**: New "Image OCR" tab in New Analysis with drag-and-drop image upload. Uses Tesseract OCR + Pillow backend. Extracted text appended to analysis textarea.
+### Session 2 - Feature Additions
+- Dashboard overview with aggregate statistics
+- Bulk LLM validation (validate all in one click)
+- Image OCR support (Tesseract)
 
-## Testing Status
-- Backend: 95.5% (21/22 tests passed)
-- Frontend: 100% (all features working)
-- Only failing test: URL ingestion (external network restriction in container)
+### Session 3 - Pipeline Redesign + Tagging
+- **LLM-Powered Hypothesis Generation**: GPT-4o generates contextual, article-specific hypotheses instead of generic templates
+- **LLM-Powered Query Generation**: GPT-4o generates platform-specific detection queries (Sigma, KQL, CrowdStrike, SentinelOne) contextual to article behaviors
+- **NLP retained for TTP extraction**: TF-IDF still maps MITRE ATT&CK TTPs, NLP TTPs tagged onto LLM output
+- **Hypothesis Tagging**: Editable tags per hypothesis, auto-generated by LLM + manual editing
+- **Hypothesis Grouping**: Group by Tactic, Tag, or Flat view in collection
+- **Tag Management**: GET /api/tags, PUT tags per hypothesis
+- **Source badges**: "LLM" vs "ANCHOR" on queries; "LLM Generated" badge on analyses
+- **Template fallback**: If LLM fails, falls back to TF-IDF template-based generation
+
+## Testing: 96% backend / 95% frontend pass rate
 
 ## Backlog
-### P1 (High)
-- Batch URL ingestion (multiple articles at once)
-- Real-time analysis progress indicators
-- Hypothesis tagging and grouping
+### P1
+- Batch URL ingestion
+- Time-range filtering on dashboard
+- Shareable Hunt Packages
 
-### P2 (Medium)
-- User roles and team workspaces
-- Custom MITRE technique corpus expansion
-- Query template customization per platform
-- Analysis comparison/diff view
+### P2
+- Team workspaces
+- Custom MITRE corpus expansion
 - STIX/TAXII feed integration
-
-### Next Tasks
-- Shareable Hunt Packages (unique link with analysis + queries for team sharing)
-- Dashboard time-range filtering (last 7d/30d/all)
-- Bulk export across multiple analyses
+- Threat Hunt Playbook PDF export
