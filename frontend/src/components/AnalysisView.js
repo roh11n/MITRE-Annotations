@@ -96,7 +96,7 @@ export default function AnalysisView() {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="font-outfit text-xl font-semibold text-white truncate">{data.title}</h1>
-            {data.generation_source === 'llm' && <span className="flex items-center gap-1 bg-[#32D74B]/10 border border-[#32D74B]/20 text-[#32D74B] px-2 py-0.5 rounded-sm text-[9px] font-mono"><Sparkles size={10} /> LLM Generated</span>}
+            {data.generation_source === 'llm' && <span className="flex items-center gap-1 bg-[#32D74B]/10 border border-[#32D74B]/20 text-[#32D74B] px-2 py-0.5 rounded-sm text-[9px] font-mono"><Sparkles size={10} /> {data.generation_model || 'LLM'}</span>}
           </div>
           <p className="text-xs text-[#71717A] font-mono mt-0.5">{data.source_type} | {new Date(data.created_at).toLocaleString()}</p>
         </div>

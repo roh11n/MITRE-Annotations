@@ -202,30 +202,57 @@ async def ingest_url(req: IngestURLReq, request: Request):
     if not BS4_OK:
         raise HTTPException(500, "BeautifulSoup not available")
     try:
-        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        resp = requests.get(req.url, headers=headers, timeout=30, allow_redirects=True)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.5",
+        }
+        session = requests.Session()
+        session.headers.update(headers)
+        # Try with SSL first, fallback without
+        try:
+            resp = session.get(req.url, timeout=45, allow_redirects=True, verify=True)
+        except requests.exceptions.SSLError:
+            resp = session.get(req.url, timeout=45, allow_redirects=True, verify=False)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.content, "lxml")
-        for tag in soup(["script", "style", "nav", "footer", "header"]):
+        for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe"]):
             tag.decompose()
         title_el = soup.find("h1") or soup.find("title")
         title = title_el.get_text(strip=True) if title_el else "Untitled"
+        # Try multiple content selectors
         content = None
-        for sel in ["article", ".post-content", ".entry-content", "main", "body"]:
+        for sel in ["article", '[role="main"]', ".post-content", ".entry-content", ".article-content", ".blog-content", ".content-body", "main", ".main-content", "#content"]:
             content = soup.select_one(sel)
             if content and len(content.get_text()) > 500:
                 break
         text = content.get_text(separator="\n", strip=True) if content else ""
-        text = re.sub(r"\n\s*\n+", "\n\n", text)
+        # Fallback: paragraph-based extraction
         if len(text) < 200:
-            raise HTTPException(400, "Content too short or could not extract text")
-        return {"title": title[:200], "text": text, "url": req.url}
+            paragraphs = soup.find_all("p")
+            text = "\n".join(p.get_text(strip=True) for p in paragraphs if len(p.get_text(strip=True)) > 30)
+        # Last fallback: body text
+        if len(text) < 200:
+            body = soup.find("body")
+            if body:
+                text = body.get_text(separator="\n", strip=True)
+        text = re.sub(r"\n\s*\n+", "\n\n", text)
+        if len(text) < 100:
+            raise HTTPException(400, "Content too short or could not extract meaningful text from this page")
+        return {"title": title[:200], "text": text[:50000], "url": req.url}
+    except HTTPException:
+        raise
+    except requests.exceptions.Timeout:
+        raise HTTPException(400, "URL request timed out. The site may be slow or blocking requests.")
+    except requests.exceptions.ConnectionError as e:
+        raise HTTPException(400, f"Cannot connect to the URL. Check the URL or try again later. ({str(e)[:80]})")
     except requests.RequestException as e:
-        raise HTTPException(400, f"Failed to fetch URL: {str(e)[:100]}")
+        raise HTTPException(400, f"Failed to fetch URL: {str(e)[:150]}")
 
 # --- Analysis Pipeline ---
 async def llm_generate_analysis(text, nlp_results, title):
-    """Use LLM to generate contextual hypotheses and detection queries."""
+    """Use LLM to generate contextual hypotheses and detection queries.
+    Tries Claude first (better structured output), falls back to GPT-4o."""
     ttps_str = ", ".join(f"{t[0]} (score:{t[1]})" for t in nlp_results.get("tfidf_ttps", [])[:10])
     behaviors_str = "\n".join(f"- {b}" for b in nlp_results.get("behaviors", [])[:8])
     entities = nlp_results.get("entities", {})
@@ -235,74 +262,106 @@ async def llm_generate_analysis(text, nlp_results, title):
     if entities.get("threat_actor"):
         ents_str += f"Threat Actors: {', '.join(entities['threat_actor'])}\n"
     cats = list(nlp_results.get("categories", {}).keys())[:5]
+    iocs = nlp_results.get("iocs", {})
+    iocs_str = ""
+    for itype, items in iocs.items():
+        if items:
+            iocs_str += f"  {itype}: {', '.join(items[:5])}\n"
 
-    prompt = f"""You are a senior threat hunter. Analyze this threat intelligence article and generate hunting hypotheses with detection queries.
+    prompt = f"""You are a senior threat hunter creating actionable hunting hypotheses from a threat intelligence report.
 
 ARTICLE TITLE: {title}
-ARTICLE TEXT (first 3000 chars):
-{text[:3000]}
+
+ARTICLE TEXT:
+{text[:4000]}
 
 NLP-EXTRACTED CONTEXT:
-- Detected MITRE TTPs: {ttps_str or 'None detected'}
-- Attack Categories: {', '.join(cats) if cats else 'None'}
-- Key Behaviors:
+- MITRE ATT&CK TTPs detected: {ttps_str or 'None'}
+- Attack categories: {', '.join(cats) if cats else 'None'}
+- Key behaviors observed:
 {behaviors_str or '  None extracted'}
 {ents_str}
+- IOCs found:
+{iocs_str or '  None'}
 
-TASK: Generate 3-8 contextual hunting hypotheses based on the ACTUAL behaviors described in the article. For EACH hypothesis, produce detection queries for all 4 platforms.
+Generate 3-8 hunting hypotheses based ONLY on specific behaviors from this article. Each hypothesis MUST include detection queries for all 4 SIEM platforms.
 
-Return ONLY valid JSON (no markdown, no code fences):
+QUERY FORMAT REQUIREMENTS:
+1. Sigma: Use proper YAML detection block format with selection conditions. Include logsource, detection (selection + condition), and level fields.
+2. KQL (Microsoft Defender for Endpoint): Use proper KQL syntax with DeviceProcessEvents, DeviceNetworkEvents, or DeviceRegistryEvents tables. Use where, has_any, contains, project, order by operators.
+3. CrowdStrike LogScale: Use #event_simpleName= filter syntax, pipe operators, regex matching with /pattern/i, and table() output.
+4. SentinelOne Deep Visibility: Use EventType filters, CONTAINS ANYCASE for field matching, pipe-separated columns output, and sort/limit.
+
+Each query must target the SPECIFIC indicators, processes, file paths, command-line patterns, or network behaviors described in the article — NOT generic patterns.
+
+Return ONLY valid JSON (no markdown fences, no commentary):
 {{
   "hypotheses": [
     {{
-      "title": "Short descriptive title for the hypothesis",
-      "text": "Detailed hunting hypothesis text explaining WHAT to hunt for and WHY, based on specific behaviors in the article",
-      "tactic": "MITRE tactic name (e.g. Execution, Persistence, Defense Evasion, Credential Access, Discovery, Lateral Movement, Command and Control, Impact, Initial Access, Exfiltration, Privilege Escalation)",
-      "technique_ids": ["T1059.001", "T1027"],
-      "confidence": "High/Medium/Low",
+      "title": "Concise title describing what to hunt for",
+      "text": "If [specific behavior from article] is observed in the environment, threat hunters should investigate [what to look for] because [why this matters based on the article context]",
+      "tactic": "MITRE Tactic Name",
+      "technique_ids": ["T1059.001"],
+      "confidence": "High",
       "confidence_score": 0.85,
-      "tags": ["ransomware", "powershell"],
+      "tags": ["tag1", "tag2"],
       "queries": {{
-        "sigma": "Full Sigma detection rule YAML content",
-        "kql": "Full KQL query for MDE",
-        "crowdstrike": "Full CrowdStrike LogScale query",
-        "sentinelone": "Full SentinelOne Power Query"
+        "sigma": "title: Detection Title\\nlogsource:\\n  category: process_creation\\n  product: windows\\ndetection:\\n  sel:\\n    CommandLine|contains:\\n      - 'specific_indicator'\\n  condition: sel\\nlevel: high",
+        "kql": "DeviceProcessEvents\\n| where Timestamp > ago(7d)\\n| where ProcessCommandLine has_any (\\"indicator1\\",\\"indicator2\\")\\n| project Timestamp, DeviceName, AccountName, ProcessCommandLine\\n| order by Timestamp desc",
+        "crowdstrike": "#event_simpleName=ProcessRollup2\\n| CommandLine=/specific_pattern/i\\n| table([@timestamp,ComputerName,UserName,CommandLine])\\n| sort(@timestamp,order=desc)",
+        "sentinelone": "EventType = \\"Process Creation\\"\\n| TgtProcCmdLine CONTAINS ANYCASE \\"indicator\\"\\n| columns endpoint.name, event.time, TgtProcName, TgtProcCmdLine\\n| sort -event.time | head 500"
       }}
     }}
   ]
-}}
+}}"""
 
-CRITICAL RULES:
-- Each hypothesis must be SPECIFIC to behaviors described in the article, not generic
-- Queries must be syntactically correct for each platform
-- Sigma: use YAML detection format with sel/condition
-- KQL: use DeviceProcessEvents/DeviceNetworkEvents/DeviceRegistryEvents
-- CrowdStrike: use #event_simpleName= LogScale syntax
-- SentinelOne: use Power Query syntax with EventType, pipes, columns
-- Tags should capture: threat actor names, malware names, attack techniques, campaign identifiers
-- technique_ids must be valid MITRE ATT&CK IDs from the NLP extraction above"""
+    models_to_try = [
+        ("anthropic", "claude-4-sonnet-20250514"),
+        ("openai", "gpt-4o"),
+    ]
 
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        chat = LlmChat(
-            api_key=os.environ.get("EMERGENT_LLM_KEY", ""),
-            session_id=str(uuid.uuid4()),
-            system_message="You are a senior threat intelligence analyst and threat hunter. You produce precise, actionable hunting hypotheses and platform-specific detection queries."
-        )
-        chat.with_model("openai", "gpt-4o")
-        resp_text = await chat.send_message(UserMessage(text=prompt))
+    for provider, model in models_to_try:
+        try:
+            from emergentintegrations.llm.chat import LlmChat, UserMessage
+            chat = LlmChat(
+                api_key=os.environ.get("EMERGENT_LLM_KEY", ""),
+                session_id=str(uuid.uuid4()),
+                system_message="You are an expert threat intelligence analyst and threat hunter. You produce precise, actionable hunting hypotheses with syntactically correct platform-specific detection queries. Always return valid JSON only. IMPORTANT: In JSON string values, use \\\\n for newlines and properly escape all backslashes as \\\\."
+            )
+            chat.with_model(provider, model)
+            logger.info(f"Generating hypotheses with {provider}/{model}")
+            resp_text = await chat.send_message(UserMessage(text=prompt))
 
-        cleaned = resp_text.strip()
-        if cleaned.startswith("```"):
-            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-            cleaned = re.sub(r"\s*```$", "", cleaned)
-        m = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if m:
-            data = json.loads(m.group(0))
-            return data.get("hypotheses", [])
-    except Exception as e:
-        logger.error(f"LLM hypothesis generation failed: {e}")
-    return None
+            cleaned = resp_text.strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                cleaned = re.sub(r"\s*```$", "", cleaned)
+            # Fix common JSON escape issues from LLM output
+            # Fix invalid \escape sequences by replacing single backslashes that aren't valid escapes
+            def fix_json_escapes(s):
+                # Replace invalid escape sequences
+                s = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', s)
+                return s
+            cleaned = fix_json_escapes(cleaned)
+            m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+            if m:
+                try:
+                    data = json.loads(m.group(0))
+                except json.JSONDecodeError:
+                    # More aggressive cleanup: try replacing all problematic escapes
+                    raw = m.group(0)
+                    raw = raw.replace('\\\n', '\\n').replace('\\\t', '\\t')
+                    raw = re.sub(r'\\(?!["\\/bfnrtu{}])', r'\\\\', raw)
+                    data = json.loads(raw)
+                hyps = data.get("hypotheses", [])
+                if hyps and len(hyps) > 0:
+                    logger.info(f"Generated {len(hyps)} hypotheses via {provider}/{model}")
+                    return hyps, f"{provider}/{model}"
+        except Exception as e:
+            logger.error(f"LLM generation failed with {provider}/{model}: {e}")
+            continue
+
+    return None, None
 
 
 def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
@@ -372,7 +431,7 @@ async def run_analysis(req: AnalyzeReq, request: Request):
     nlp_results = run_full_analysis(req.text)
 
     # Try LLM generation first
-    llm_hyps = await llm_generate_analysis(req.text, nlp_results, req.title)
+    llm_hyps, model_used = await llm_generate_analysis(req.text, nlp_results, req.title)
 
     if llm_hyps and len(llm_hyps) > 0:
         hypotheses = build_hypotheses_from_llm(llm_hyps, nlp_results["tfidf_ttps"])
@@ -388,6 +447,7 @@ async def run_analysis(req: AnalyzeReq, request: Request):
                         name, tactic = MITRE_NAMES.get(tid, (tid, "Unknown"))
                         queries.append({"technique_id": tid, "technique_name": name, "tactic": tactic, "platform": platform, "query": query, "source": "anchor"})
         gen_source = "llm"
+        gen_model = model_used or "unknown"
     else:
         # Fallback to template-based generation
         hypotheses = generate_hypotheses(nlp_results["tfidf_ttps"], nlp_results["categories"])
@@ -404,6 +464,7 @@ async def run_analysis(req: AnalyzeReq, request: Request):
             q["tactic"] = tactic
             q["source"] = "anchor"
         gen_source = "template"
+        gen_model = "none"
 
     analysis_id = str(uuid.uuid4())
     doc = {
@@ -416,6 +477,7 @@ async def run_analysis(req: AnalyzeReq, request: Request):
         "text_preview": req.text[:500],
         "text_full": req.text,
         "generation_source": gen_source,
+        "generation_model": gen_model,
         "nlp_results": {
             "tfidf_ttps": nlp_results["tfidf_ttps"],
             "categories": nlp_results["categories"],
