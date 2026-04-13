@@ -1,0 +1,102 @@
+{
+  "theme": "dark",
+  "archetype": "Archetype 4 (Swiss & High-Contrast) / Tactical Command Center",
+  "colors": {
+    "background": {
+      "default": "#050505",
+      "panel": "#111111",
+      "card": "#161616"
+    },
+    "text": {
+      "primary": "#FFFFFF",
+      "secondary": "#A1A1AA",
+      "muted": "#71717A"
+    },
+    "border": {
+      "default": "#27272A",
+      "subtle": "#18181B",
+      "active": "#3F3F46",
+      "glow": "rgba(0, 240, 255, 0.3)"
+    },
+    "brand": {
+      "primary": "#007AFF",
+      "primary_hover": "#0066D6"
+    },
+    "status": {
+      "danger": "#FF3B30",
+      "warning": "#FFCC00",
+      "success": "#32D74B",
+      "info": "#00F0FF"
+    }
+  },
+  "typography": {
+    "headings": {
+      "font": "Outfit, sans-serif",
+      "weights": [500, 600, 700],
+      "letter_spacing": "tracking-tight",
+      "usage": "Use for all page titles, section headers, and card titles."
+    },
+    "body": {
+      "font": "'IBM Plex Sans', sans-serif",
+      "weights": [400, 500],
+      "usage": "Standard UI text, descriptions, lists."
+    },
+    "mono": {
+      "font": "'JetBrains Mono', monospace",
+      "weights": [400, 500],
+      "usage": "Code blocks, Sigma/KQL queries, IOCs, IP addresses, TTP IDs, tags."
+    }
+  },
+  "layout_and_spacing": {
+    "grid": "Control Room Grid. Strict grid-cols-12 system. Dense spacing (gap-4 to gap-6).",
+    "container_padding": "p-6",
+    "borders": "Expose the skeleton. Sharp edges, max radius 4px (rounded-sm or rounded-none). 1px solid borders on most panels.",
+    "shadows": "Minimal to none. Use 1px inner borders or subtle glows instead of large drop shadows."
+  },
+  "components": {
+    "cards": "Flat background (#111111), 1px solid border (#27272A), no shadow. Hover: border lightens to #3F3F46.",
+    "buttons": {
+      "primary": "bg-[#007AFF] text-white font-medium rounded-sm hover:bg-[#0066D6] transition-colors",
+      "secondary": "bg-transparent border border-[#27272A] text-white hover:bg-[#161616]",
+      "ghost": "hover:bg-[#111111] text-[#A1A1AA] hover:text-white",
+      "danger": "bg-transparent border border-[#FF3B30]/30 text-[#FF3B30] hover:bg-[#FF3B30]/10"
+    },
+    "inputs": "bg-[#050505] border border-[#27272A] text-white focus:border-[#007AFF] focus:ring-1 focus:ring-[#007AFF] rounded-sm font-mono text-sm",
+    "badges": "Small, uppercase, tracking-wider, font-mono. E.g., bg-[#FF3B30]/10 text-[#FF3B30] border border-[#FF3B30]/20 for critical threats."
+  },
+  "visual_enhancements": {
+    "glassmorphism": "Use sparingly. Only for sticky headers or dropdown menus: bg-[#050505]/80 backdrop-blur-md border-b border-[#27272A].",
+    "terminal_look": "Code blocks must use very dark backgrounds (#0A0A0A) with JetBrains Mono. Use subtle syntax coloring (cyan, yellow, pink) to pop against the dark.",
+    "motion": "Fast, precise. 0.15s ease transitions for hover states. No bouncy animations."
+  },
+  "media_urls": {
+    "login_background": {
+      "url": "https://images.unsplash.com/photo-1759661881353-5b9cc55e1cf4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHwxfHxkYXJrJTIwY3liZXIlMjBzZWN1cml0eSUyMGFic3RyYWN0JTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3NzYwNzMyMjF8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Dark cyber security abstract background showing lines of code. Used for Auth page split screen.",
+      "category": "background"
+    }
+  },
+  "feature_guidelines": {
+    "navigation": "Left sidebar navigation containing sub-menus for Hypothesis Collection and Query Collection by platform. Top header for user profile and global actions.",
+    "auth": "Split screen layout. Left: abstract image with black/50 overlay. Right: Login/Register form, stark minimalistic inputs with JetBrains mono placeholders.",
+    "article_ingestion": "Large textarea for manual paste, styled like a terminal input. Prominent 'Analyze' primary button.",
+    "nlp_dashboard": "Bento grid layout. Top section for article summary. Lists for mapped MITRE ATT&CK TTPs with colored tags. Data tables for IOC extraction (IPs, URLs, Hashes, Entities) with inline 1-click copy actions.",
+    "hypothesis_collection": "Dense list or grid of hypothesis cards. Each card displays a title, related TTPs, calculated risk score (color-coded), and an action to 'Validate via LLM'.",
+    "query_collection": "Code-centric view. Main area shows syntax-highlighted code blocks for Sigma, KQL/MDE, CrowdStrike, SentinelOne. Essential: 1-click 'Copy' and 'Export' buttons attached to every code block.",
+    "llm_validation": "Chat-like layout for validating hypotheses. User prompt on one side, LLM output on the other. MUST support markdown rendering for LLM explanations.",
+    "export": "Actions placed in headers of relevant tables and query panels. 'Export to CSV/Excel' using ghost buttons with Lucide icons.",
+    "analysis_history": "Dense data table. Columns: Date, Source URL/Title, Extracted TTPs count, Status. Clicking a row re-loads the analysis."
+  },
+  "accessibility_and_testing": {
+    "contrast": "Ensure minimum 4.5:1 contrast for all text. Active focus states must have a 2px offset ring.",
+    "testing": "CRITICAL: All interactive elements (buttons, inputs, links, tabs) MUST include a `data-testid` attribute (e.g., `data-testid='login-submit-button'`, `data-testid='analyze-article-button'`)."
+  },
+  "instructions_to_main_agent": [
+    "Inject Outfit, IBM Plex Sans, and JetBrains Mono from Google Fonts in the index.html.",
+    "Configure tailwind.config.js to use the custom colors defined above, mapping them to standard tailwind classes or extending the theme.",
+    "Use Shadcn UI components heavily but customize them: set `--radius` to `0.25rem` or `0` for sharp edges. Strip excessive paddings to maintain high data density.",
+    "Ensure the application strictly follows a dark theme. Do not build light mode support. Set body background to #050505.",
+    "Use react-syntax-highlighter (or similar) with a dark theme for rendering the Sigma/KQL/Crowdstrike code blocks.",
+    "Use 'lucide-react' for all iconography. Keep icon sizes consistent (e.g., size={16} or size={20})."
+  ]
+}
