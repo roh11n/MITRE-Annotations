@@ -191,7 +191,7 @@ export default function NewAnalysis() {
         className="bg-[#007AFF] text-white px-6 py-3 rounded-sm font-ibm font-medium hover:bg-[#0066D6] transition-colors disabled:opacity-50 flex items-center gap-2"
       >
         {loading ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
-        {loading ? 'Analyzing...' : 'Run Analysis'}
+        {loading ? 'Generating with AI...' : 'Run Analysis'}
       </button>
     </div>
   );

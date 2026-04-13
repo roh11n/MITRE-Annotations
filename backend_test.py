@@ -108,11 +108,11 @@ class ThreatHuntingAPITester:
         return success
 
     def test_create_analysis(self):
-        """Test analysis creation with sample threat text"""
+        """Test analysis creation with sample threat text - ENHANCED FOR LLM TESTING"""
         sample_text = """LockBit ransomware operators used PowerShell to download Cobalt Strike beacons via encoded commands. They leveraged mimikatz for credential dumping from LSASS memory, then used PsExec and SMB admin shares for lateral movement. The attackers disabled Windows Defender using Set-MpPreference before deploying the ransomware payload. Recovery was inhibited by deleting shadow copies with vssadmin delete shadows."""
         
         success, response = self.run_test(
-            "Create Analysis",
+            "Create Analysis (LLM Pipeline)",
             "POST",
             "analysis/run",
             200,
@@ -125,9 +125,56 @@ class ThreatHuntingAPITester:
         if success and 'id' in response:
             self.analysis_id = response['id']
             print(f"   Analysis created: {self.analysis_id}")
-            print(f"   TTPs found: {len(response.get('nlp_results', {}).get('tfidf_ttps', []))}")
-            print(f"   Hypotheses: {len(response.get('hypotheses', []))}")
-            print(f"   Queries: {len(response.get('queries', []))}")
+            
+            # Test LLM generation source
+            generation_source = response.get('generation_source')
+            print(f"   Generation source: {generation_source}")
+            if generation_source != 'llm':
+                print(f"   ⚠️  Expected 'llm' generation source, got '{generation_source}'")
+            
+            # Test NLP results are still present
+            nlp_results = response.get('nlp_results', {})
+            required_nlp_fields = ['tfidf_ttps', 'categories', 'behaviors', 'entities', 'iocs']
+            for field in required_nlp_fields:
+                if field not in nlp_results:
+                    print(f"   ❌ Missing NLP field: {field}")
+                    return False
+            print(f"   ✅ All NLP fields present")
+            print(f"   TTPs found: {len(nlp_results.get('tfidf_ttps', []))}")
+            
+            # Test LLM hypotheses structure
+            hypotheses = response.get('hypotheses', [])
+            print(f"   Hypotheses: {len(hypotheses)}")
+            
+            llm_hypotheses = [h for h in hypotheses if h.get('source') == 'llm']
+            print(f"   LLM hypotheses: {len(llm_hypotheses)}")
+            
+            if llm_hypotheses:
+                sample_hyp = llm_hypotheses[0]
+                required_hyp_fields = ['title', 'text', 'technique_ids', 'tags', 'source']
+                missing_hyp_fields = [f for f in required_hyp_fields if f not in sample_hyp]
+                if missing_hyp_fields:
+                    print(f"   ❌ Missing hypothesis fields: {missing_hyp_fields}")
+                    return False
+                print(f"   ✅ LLM hypothesis structure correct")
+                print(f"   Sample hypothesis title: {sample_hyp.get('title', '')[:50]}...")
+            
+            # Test LLM queries structure
+            queries = response.get('queries', [])
+            print(f"   Queries: {len(queries)}")
+            
+            llm_queries = [q for q in queries if q.get('source') == 'llm']
+            print(f"   LLM queries: {len(llm_queries)}")
+            
+            if llm_queries:
+                platforms = set(q.get('platform') for q in llm_queries)
+                expected_platforms = {'sigma', 'kql', 'crowdstrike', 'sentinelone'}
+                print(f"   Query platforms: {platforms}")
+                if not platforms.intersection(expected_platforms):
+                    print(f"   ⚠️  No expected platforms found in LLM queries")
+                else:
+                    print(f"   ✅ LLM queries have platform-specific syntax")
+            
         return success
 
     def test_get_analysis(self):
@@ -347,6 +394,61 @@ class ThreatHuntingAPITester:
             print(f"❌ OCR test failed: {str(e)}")
             return False
 
+    def test_hypothesis_tagging(self):
+        """Test hypothesis tagging functionality - NEW FEATURE"""
+        if not hasattr(self, 'analysis_id'):
+            print("❌ No analysis ID available for tagging testing")
+            return False
+        
+        # First get the analysis to find a hypothesis ID
+        success, analysis = self.run_test(
+            "Get Analysis for Tagging",
+            "GET",
+            f"analysis/{self.analysis_id}",
+            200
+        )
+        
+        if not success or not analysis.get('hypotheses'):
+            print("❌ No hypotheses found for tagging test")
+            return False
+        
+        hypothesis = analysis['hypotheses'][0]
+        hyp_id = hypothesis['id']
+        
+        # Test updating hypothesis tags
+        test_tags = ['ransomware', 'lockbit', 'powershell', 'lateral-movement']
+        success, response = self.run_test(
+            "Update Hypothesis Tags",
+            "PUT",
+            f"analysis/{self.analysis_id}/hypothesis/{hyp_id}/tags",
+            200,
+            data={"tags": test_tags}
+        )
+        
+        if success:
+            returned_tags = response.get('tags', [])
+            print(f"   Tags updated: {returned_tags}")
+            if set(returned_tags) != set([t.lower() for t in test_tags]):
+                print(f"   ⚠️  Tag mismatch. Expected: {test_tags}, Got: {returned_tags}")
+        
+        return success
+
+    def test_tags_listing(self):
+        """Test tags listing functionality - NEW FEATURE"""
+        success, response = self.run_test(
+            "Get All Tags",
+            "GET",
+            "tags",
+            200
+        )
+        
+        if success:
+            print(f"   Found {len(response)} unique tags")
+            if response:
+                print(f"   Sample tags: {response[:5]}")
+        
+        return success
+
     def test_bulk_validation(self):
         """Test bulk validation API - NEW FEATURE"""
         if not hasattr(self, 'analysis_id'):
@@ -403,6 +505,8 @@ def main():
         ("Queries by Platform", tester.test_queries_by_platform),
         ("Dashboard Stats", tester.test_dashboard_stats),  # NEW FEATURE
         ("OCR API", tester.test_ocr_api),  # NEW FEATURE
+        ("Hypothesis Tagging", tester.test_hypothesis_tagging),  # NEW FEATURE
+        ("Tags Listing", tester.test_tags_listing),  # NEW FEATURE
         ("Bulk Validation", tester.test_bulk_validation),  # NEW FEATURE
         ("Settings", tester.test_settings),
         ("URL Ingestion", tester.test_url_ingestion),

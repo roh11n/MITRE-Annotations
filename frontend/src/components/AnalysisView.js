@@ -5,7 +5,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import {
   ArrowLeft, Download, Copy, Check, Loader2, Shield,
-  AlertTriangle, Target, Brain, FileSearch, Tag, Zap
+  AlertTriangle, Target, Brain, FileSearch, Tag, Zap, Sparkles
 } from 'lucide-react';
 
 const TACTIC_COLORS = {
@@ -18,31 +18,21 @@ const TACTIC_COLORS = {
 function CopyBtn({ text }) {
   const [copied, setCopied] = useState(false);
   const copy = () => { navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); };
-  return (
-    <button onClick={copy} className="text-[#71717A] hover:text-white transition-colors p-1" data-testid="copy-button">
-      {copied ? <Check size={14} className="text-[#32D74B]" /> : <Copy size={14} />}
-    </button>
-  );
-}
-
-function ConfBadge({ level, score }) {
-  const c = level === 'High' ? '#32D74B' : level === 'Medium' ? '#FFCC00' : '#FF3B30';
-  return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-mono uppercase tracking-wider border"
-      style={{ color: c, borderColor: `${c}33`, backgroundColor: `${c}11` }}>
-      {level} {score?.toFixed(2)}
-    </span>
-  );
+  return <button onClick={copy} className="text-[#71717A] hover:text-white transition-colors p-1" data-testid="copy-button">{copied ? <Check size={14} className="text-[#32D74B]" /> : <Copy size={14} />}</button>;
 }
 
 function TacticBadge({ tactic }) {
   const c = TACTIC_COLORS[tactic] || '#007AFF';
-  return (
-    <span className="px-2 py-0.5 rounded-sm text-[10px] font-mono uppercase tracking-wider border"
-      style={{ color: c, borderColor: `${c}33`, backgroundColor: `${c}11` }}>
-      {tactic}
-    </span>
-  );
+  return <span className="px-2 py-0.5 rounded-sm text-[10px] font-mono uppercase tracking-wider border" style={{ color: c, borderColor: `${c}33`, backgroundColor: `${c}11` }}>{tactic}</span>;
+}
+
+function ConfBadge({ level, score }) {
+  const c = level === 'High' ? '#32D74B' : level === 'Medium' ? '#FFCC00' : '#FF3B30';
+  return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-mono uppercase tracking-wider border" style={{ color: c, borderColor: `${c}33`, backgroundColor: `${c}11` }}>{level} {score?.toFixed(2)}</span>;
+}
+
+function TagBadge({ tag }) {
+  return <span className="bg-[#007AFF]/10 border border-[#007AFF]/20 text-[#007AFF] px-1.5 py-0.5 rounded-sm text-[9px] font-mono">{tag}</span>;
 }
 
 export default function AnalysisView() {
@@ -53,49 +43,30 @@ export default function AnalysisView() {
   const [activeTab, setActiveTab] = useState('overview');
   const [validating, setValidating] = useState(null);
   const [bulkValidating, setBulkValidating] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
 
   const load = useCallback(async () => {
-    try {
-      const { data: d } = await api.get(`/analysis/${id}`);
-      setData(d);
-    } catch { /* ignore */ }
+    try { const { data: d } = await api.get(`/analysis/${id}`); setData(d); } catch {}
     setLoading(false);
   }, [api, id]);
-
   useEffect(() => { load(); }, [load]);
 
   const validateHyp = async (hypId) => {
     setValidating(hypId);
     try {
       const { data: v } = await api.post(`/analysis/${id}/validate/${hypId}`, { provider: 'openai' });
-      setData(prev => ({
-        ...prev,
-        hypotheses: prev.hypotheses.map(h => h.id === hypId ? { ...h, llm_validation: v } : h)
-      }));
-    } catch { /* ignore */ }
+      setData(prev => ({ ...prev, hypotheses: prev.hypotheses.map(h => h.id === hypId ? { ...h, llm_validation: v } : h) }));
+    } catch {}
     setValidating(null);
   };
 
   const validateAll = async () => {
-    const unvalidated = (data?.hypotheses || []).filter(h => !h.llm_validation);
-    if (!unvalidated.length) return;
     setBulkValidating(true);
-    setBulkProgress({ done: 0, total: unvalidated.length });
     try {
       const { data: result } = await api.post(`/analysis/${id}/validate-all`, { provider: 'openai' });
       if (result?.results) {
-        setData(prev => {
-          const updated = { ...prev };
-          updated.hypotheses = prev.hypotheses.map(h => {
-            const r = result.results.find(r => r.id === h.id);
-            return r?.validation ? { ...h, llm_validation: r.validation } : h;
-          });
-          return updated;
-        });
-        setBulkProgress({ done: result.validated || 0, total: unvalidated.length });
+        setData(prev => ({ ...prev, hypotheses: prev.hypotheses.map(h => { const r = result.results.find(r => r.id === h.id); return r?.validation ? { ...h, llm_validation: r.validation } : h; }) }));
       }
-    } catch { /* ignore */ }
+    } catch {}
     setBulkValidating(false);
   };
 
@@ -103,12 +74,8 @@ export default function AnalysisView() {
     try {
       const resp = await api.get(`/export/${id}/${fmt}`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([resp.data]));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `th_agent_${id.slice(0, 8)}.${fmt === 'excel' ? 'xlsx' : 'csv'}`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch { /* ignore */ }
+      const a = document.createElement('a'); a.href = url; a.download = `th_agent_${id.slice(0, 8)}.${fmt === 'excel' ? 'xlsx' : 'csv'}`; a.click();
+    } catch {}
   };
 
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#007AFF]" size={24} /></div>;
@@ -127,7 +94,10 @@ export default function AnalysisView() {
       <div className="flex items-center gap-4 mb-6">
         <Link to="/app/history" className="text-[#71717A] hover:text-white"><ArrowLeft size={18} /></Link>
         <div className="flex-1 min-w-0">
-          <h1 className="font-outfit text-xl font-semibold text-white truncate">{data.title}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="font-outfit text-xl font-semibold text-white truncate">{data.title}</h1>
+            {data.generation_source === 'llm' && <span className="flex items-center gap-1 bg-[#32D74B]/10 border border-[#32D74B]/20 text-[#32D74B] px-2 py-0.5 rounded-sm text-[9px] font-mono"><Sparkles size={10} /> LLM Generated</span>}
+          </div>
           <p className="text-xs text-[#71717A] font-mono mt-0.5">{data.source_type} | {new Date(data.created_at).toLocaleString()}</p>
         </div>
         <div className="flex gap-2">
@@ -148,25 +118,22 @@ export default function AnalysisView() {
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-[#111111] border border-[#27272A] p-4 rounded-sm">
-            <h3 className="font-outfit text-sm font-medium text-white mb-3 flex items-center gap-2"><Target size={14} className="text-[#007AFF]" /> TTP Mapping</h3>
+            <h3 className="font-outfit text-sm font-medium text-white mb-3 flex items-center gap-2"><Target size={14} className="text-[#007AFF]" /> TTP Mapping (NLP)</h3>
             <div className="space-y-2">
               {(nlp.tfidf_ttps || []).map(([tid, score]) => (
                 <div key={tid} className="flex items-center justify-between py-1.5 border-b border-[#18181B] last:border-0">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs text-[#00F0FF]">{tid}</span>
-                    <span className="text-xs text-[#A1A1AA] font-ibm">{data.hypotheses?.find(h => h.technique_id === tid)?.technique_name || ''}</span>
+                    <span className="text-xs text-[#A1A1AA] font-ibm">{MITRE_NAMES[tid]?.[0] || ''}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="w-20 h-1.5 bg-[#27272A] rounded-full overflow-hidden">
-                      <div className="h-full bg-[#007AFF] rounded-full" style={{ width: `${Math.min(score * 100, 100)}%` }} />
-                    </div>
+                    <div className="w-20 h-1.5 bg-[#27272A] rounded-full overflow-hidden"><div className="h-full bg-[#007AFF] rounded-full" style={{ width: `${Math.min(score * 100, 100)}%` }} /></div>
                     <span className="text-[10px] font-mono text-[#71717A] w-8 text-right">{score.toFixed(2)}</span>
                   </div>
                 </div>
               ))}
             </div>
           </div>
-
           <div className="bg-[#111111] border border-[#27272A] p-4 rounded-sm">
             <h3 className="font-outfit text-sm font-medium text-white mb-3 flex items-center gap-2"><Tag size={14} className="text-[#FFCC00]" /> Categories</h3>
             <div className="flex flex-wrap gap-2">
@@ -178,36 +145,24 @@ export default function AnalysisView() {
               ))}
             </div>
           </div>
-
           <div className="bg-[#111111] border border-[#27272A] p-4 rounded-sm">
             <h3 className="font-outfit text-sm font-medium text-white mb-3 flex items-center gap-2"><Zap size={14} className="text-[#32D74B]" /> Behaviors</h3>
             <div className="space-y-2 max-h-60 overflow-y-auto">
-              {(nlp.behaviors || []).map((b, i) => (
-                <p key={i} className="text-xs text-[#A1A1AA] font-ibm leading-relaxed border-l-2 border-[#27272A] pl-3 py-1">{b}</p>
-              ))}
+              {(nlp.behaviors || []).map((b, i) => <p key={i} className="text-xs text-[#A1A1AA] font-ibm leading-relaxed border-l-2 border-[#27272A] pl-3 py-1">{b}</p>)}
               {(!nlp.behaviors || nlp.behaviors.length === 0) && <p className="text-xs text-[#71717A]">No behaviors extracted</p>}
             </div>
           </div>
-
           <div className="bg-[#111111] border border-[#27272A] p-4 rounded-sm">
             <h3 className="font-outfit text-sm font-medium text-white mb-3 flex items-center gap-2"><Shield size={14} className="text-[#AF52DE]" /> Entities & Keywords</h3>
             {Object.entries(nlp.entities || {}).map(([type, items]) => (
               <div key={type} className="mb-3">
                 <span className="text-[10px] font-mono text-[#71717A] uppercase tracking-wider">{type.replace('_', ' ')}</span>
-                <div className="flex flex-wrap gap-1 mt-1">
-                  {items.map((item, i) => (
-                    <span key={i} className="bg-[#AF52DE]/10 border border-[#AF52DE]/20 text-[#AF52DE] px-2 py-0.5 rounded-sm text-[10px] font-mono">{item}</span>
-                  ))}
-                </div>
+                <div className="flex flex-wrap gap-1 mt-1">{items.map((item, i) => <span key={i} className="bg-[#AF52DE]/10 border border-[#AF52DE]/20 text-[#AF52DE] px-2 py-0.5 rounded-sm text-[10px] font-mono">{item}</span>)}</div>
               </div>
             ))}
             <div className="mt-3">
               <span className="text-[10px] font-mono text-[#71717A] uppercase tracking-wider">Top Keywords</span>
-              <div className="flex flex-wrap gap-1 mt-1">
-                {(nlp.keywords || []).slice(0, 10).map(([kw, s], i) => (
-                  <span key={i} className="bg-[#007AFF]/10 border border-[#007AFF]/20 text-[#007AFF] px-2 py-0.5 rounded-sm text-[10px] font-mono">{kw}</span>
-                ))}
-              </div>
+              <div className="flex flex-wrap gap-1 mt-1">{(nlp.keywords || []).slice(0, 10).map(([kw], i) => <span key={i} className="bg-[#007AFF]/10 border border-[#007AFF]/20 text-[#007AFF] px-2 py-0.5 rounded-sm text-[10px] font-mono">{kw}</span>)}</div>
             </div>
           </div>
         </div>
@@ -219,18 +174,11 @@ export default function AnalysisView() {
             const unvalidated = (data.hypotheses || []).filter(h => !h.llm_validation);
             return unvalidated.length > 0 && (
               <div className="flex items-center justify-between bg-[#111111] border border-[#27272A] px-4 py-3 rounded-sm mb-1">
-                <div>
-                  <span className="text-sm text-white font-ibm">{unvalidated.length} unvalidated hypothesis{unvalidated.length > 1 ? 'es' : ''}</span>
-                  {bulkValidating && <span className="text-xs text-[#71717A] font-mono ml-3">Processing...</span>}
-                </div>
-                <button
-                  data-testid="validate-all-button"
-                  onClick={validateAll}
-                  disabled={bulkValidating}
-                  className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-2"
-                >
+                <span className="text-sm text-white font-ibm">{unvalidated.length} unvalidated</span>
+                <button data-testid="validate-all-button" onClick={validateAll} disabled={bulkValidating}
+                  className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-2">
                   {bulkValidating ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />}
-                  {bulkValidating ? `Validating...` : 'Validate All'}
+                  {bulkValidating ? 'Validating...' : 'Validate All'}
                 </button>
               </div>
             );
@@ -238,16 +186,19 @@ export default function AnalysisView() {
           {(data.hypotheses || []).map(h => (
             <div key={h.id} data-testid={`hypothesis-${h.id}`} className="bg-[#111111] border border-[#27272A] p-4 rounded-sm hover:border-[#3F3F46] transition-colors">
               <div className="flex items-start justify-between gap-4 mb-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs text-[#00F0FF]">{h.technique_id}</span>
-                  <TacticBadge tactic={h.tactic} />
-                  <ConfBadge level={h.confidence} score={h.confidence_score} />
+                <div className="flex-1 min-w-0">
+                  {h.title && <h4 className="font-outfit text-sm font-medium text-white mb-1.5">{h.title}</h4>}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {(h.technique_ids || [h.technique_id]).map(tid => <span key={tid} className="font-mono text-[10px] text-[#00F0FF]">{tid}</span>)}
+                    <TacticBadge tactic={h.tactic} />
+                    <ConfBadge level={h.confidence} score={h.confidence_score} />
+                    {h.source === 'llm' && <span className="flex items-center gap-0.5 text-[#32D74B] text-[9px] font-mono"><Sparkles size={9} />LLM</span>}
+                  </div>
                 </div>
                 {!h.llm_validation ? (
-                  <button onClick={() => validateHyp(h.id)} disabled={validating === h.id} data-testid={`validate-${h.id}`}
+                  <button onClick={() => validateHyp(h.id)} disabled={validating === h.id || bulkValidating} data-testid={`validate-${h.id}`}
                     className="bg-[#007AFF] text-white px-3 py-1 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap">
-                    {validating === h.id ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />}
-                    Validate
+                    {validating === h.id ? <Loader2 size={12} className="animate-spin" /> : <Brain size={12} />} Validate
                   </button>
                 ) : (
                   <span className={`text-[10px] font-mono px-2 py-0.5 rounded-sm border ${h.llm_validation.score >= 0.7 ? 'text-[#32D74B] border-[#32D74B]/20 bg-[#32D74B]/10' : h.llm_validation.score >= 0.4 ? 'text-[#FFCC00] border-[#FFCC00]/20 bg-[#FFCC00]/10' : 'text-[#FF3B30] border-[#FF3B30]/20 bg-[#FF3B30]/10'}`}>
@@ -256,10 +207,11 @@ export default function AnalysisView() {
                 )}
               </div>
               <p className="text-sm text-[#A1A1AA] font-ibm leading-relaxed">{h.text}</p>
+              {(h.tags || []).length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-2">{h.tags.map((t, i) => <TagBadge key={i} tag={t} />)}</div>
+              )}
               {h.llm_validation?.feedback && (
-                <p className="mt-2 text-xs text-[#71717A] font-ibm bg-[#0A0A0A] px-3 py-2 rounded-sm border border-[#18181B]">
-                  LLM: {h.llm_validation.feedback}
-                </p>
+                <p className="mt-2 text-xs text-[#71717A] font-ibm bg-[#0A0A0A] px-3 py-2 rounded-sm border border-[#18181B]">LLM: {h.llm_validation.feedback}</p>
               )}
             </div>
           ))}
@@ -278,12 +230,14 @@ export default function AnalysisView() {
                   {pQueries.map((q, i) => (
                     <div key={i} className="bg-[#0A0A0A] border border-[#27272A] rounded-sm overflow-hidden">
                       <div className="flex items-center justify-between px-3 py-1.5 border-b border-[#18181B]">
-                        <span className="text-[10px] font-mono text-[#00F0FF]">{q.technique_id} - {q.technique_name}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-mono text-[#00F0FF]">{q.technique_id} - {q.technique_name}</span>
+                          {q.source === 'llm' && <span className="flex items-center gap-0.5 text-[#32D74B] text-[8px] font-mono"><Sparkles size={8} />LLM</span>}
+                          {q.source === 'anchor' && <span className="text-[8px] font-mono text-[#71717A]">ANCHOR</span>}
+                        </div>
                         <CopyBtn text={q.query} />
                       </div>
-                      <SyntaxHighlighter language="sql" style={vscDarkPlus} customStyle={{ margin: 0, padding: '12px 16px', fontSize: '12px', background: '#0A0A0A', lineHeight: '1.6' }} wrapLongLines>
-                        {q.query}
-                      </SyntaxHighlighter>
+                      <SyntaxHighlighter language="sql" style={vscDarkPlus} customStyle={{ margin: 0, padding: '12px 16px', fontSize: '12px', background: '#0A0A0A', lineHeight: '1.6' }} wrapLongLines>{q.query}</SyntaxHighlighter>
                     </div>
                   ))}
                 </div>
@@ -298,21 +252,25 @@ export default function AnalysisView() {
           {Object.entries(nlp.iocs || {}).map(([type, items]) => (
             <div key={type} className="bg-[#111111] border border-[#27272A] p-4 rounded-sm">
               <h3 className="font-mono text-xs text-[#FFCC00] uppercase tracking-wider mb-3">{type} ({items.length})</h3>
-              <div className="space-y-1">
-                {items.map((item, i) => (
-                  <div key={i} className="flex items-center justify-between group py-1 border-b border-[#18181B] last:border-0">
-                    <span className="font-mono text-xs text-[#A1A1AA] break-all">{item}</span>
-                    <CopyBtn text={item} />
-                  </div>
-                ))}
-              </div>
+              <div className="space-y-1">{items.map((item, i) => <div key={i} className="flex items-center justify-between group py-1 border-b border-[#18181B] last:border-0"><span className="font-mono text-xs text-[#A1A1AA] break-all">{item}</span><CopyBtn text={item} /></div>)}</div>
             </div>
           ))}
-          {Object.keys(nlp.iocs || {}).length === 0 && (
-            <p className="text-[#71717A] text-sm font-ibm col-span-2">No IOCs extracted from this article</p>
-          )}
+          {Object.keys(nlp.iocs || {}).length === 0 && <p className="text-[#71717A] text-sm font-ibm col-span-2">No IOCs extracted</p>}
         </div>
       )}
     </div>
   );
 }
+
+const MITRE_NAMES = {
+  "T1059.001": ["PowerShell"], "T1059.003": ["Windows Command Shell"], "T1059.005": ["Visual Basic"],
+  "T1047": ["WMI"], "T1053.005": ["Scheduled Task"], "T1547.001": ["Registry Run Keys"],
+  "T1543.003": ["Windows Service"], "T1136": ["Create Account"], "T1548.002": ["Bypass UAC"],
+  "T1055": ["Process Injection"], "T1218": ["Signed Binary Proxy"], "T1562.001": ["Disable Security Tools"],
+  "T1027": ["Obfuscation"], "T1003.001": ["LSASS Memory"], "T1003.003": ["NTDS"],
+  "T1082": ["System Info Discovery"], "T1018": ["Remote System Discovery"], "T1016": ["Network Config Discovery"],
+  "T1021.002": ["SMB Admin Shares"], "T1021.001": ["RDP"], "T1021.006": ["WinRM"],
+  "T1105": ["Ingress Tool Transfer"], "T1071.001": ["Web Protocols C2"], "T1041": ["Exfiltration Over C2"],
+  "T1486": ["Data Encrypted for Impact"], "T1490": ["Inhibit System Recovery"], "T1489": ["Service Stop"],
+  "T1566.001": ["Spearphishing Attachment"], "T1190": ["Exploit Public-Facing App"],
+};

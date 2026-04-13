@@ -224,17 +224,187 @@ async def ingest_url(req: IngestURLReq, request: Request):
         raise HTTPException(400, f"Failed to fetch URL: {str(e)[:100]}")
 
 # --- Analysis Pipeline ---
+async def llm_generate_analysis(text, nlp_results, title):
+    """Use LLM to generate contextual hypotheses and detection queries."""
+    ttps_str = ", ".join(f"{t[0]} (score:{t[1]})" for t in nlp_results.get("tfidf_ttps", [])[:10])
+    behaviors_str = "\n".join(f"- {b}" for b in nlp_results.get("behaviors", [])[:8])
+    entities = nlp_results.get("entities", {})
+    ents_str = ""
+    if entities.get("malware_tool"):
+        ents_str += f"Malware/Tools: {', '.join(entities['malware_tool'])}\n"
+    if entities.get("threat_actor"):
+        ents_str += f"Threat Actors: {', '.join(entities['threat_actor'])}\n"
+    cats = list(nlp_results.get("categories", {}).keys())[:5]
+
+    prompt = f"""You are a senior threat hunter. Analyze this threat intelligence article and generate hunting hypotheses with detection queries.
+
+ARTICLE TITLE: {title}
+ARTICLE TEXT (first 3000 chars):
+{text[:3000]}
+
+NLP-EXTRACTED CONTEXT:
+- Detected MITRE TTPs: {ttps_str or 'None detected'}
+- Attack Categories: {', '.join(cats) if cats else 'None'}
+- Key Behaviors:
+{behaviors_str or '  None extracted'}
+{ents_str}
+
+TASK: Generate 3-8 contextual hunting hypotheses based on the ACTUAL behaviors described in the article. For EACH hypothesis, produce detection queries for all 4 platforms.
+
+Return ONLY valid JSON (no markdown, no code fences):
+{{
+  "hypotheses": [
+    {{
+      "title": "Short descriptive title for the hypothesis",
+      "text": "Detailed hunting hypothesis text explaining WHAT to hunt for and WHY, based on specific behaviors in the article",
+      "tactic": "MITRE tactic name (e.g. Execution, Persistence, Defense Evasion, Credential Access, Discovery, Lateral Movement, Command and Control, Impact, Initial Access, Exfiltration, Privilege Escalation)",
+      "technique_ids": ["T1059.001", "T1027"],
+      "confidence": "High/Medium/Low",
+      "confidence_score": 0.85,
+      "tags": ["ransomware", "powershell"],
+      "queries": {{
+        "sigma": "Full Sigma detection rule YAML content",
+        "kql": "Full KQL query for MDE",
+        "crowdstrike": "Full CrowdStrike LogScale query",
+        "sentinelone": "Full SentinelOne Power Query"
+      }}
+    }}
+  ]
+}}
+
+CRITICAL RULES:
+- Each hypothesis must be SPECIFIC to behaviors described in the article, not generic
+- Queries must be syntactically correct for each platform
+- Sigma: use YAML detection format with sel/condition
+- KQL: use DeviceProcessEvents/DeviceNetworkEvents/DeviceRegistryEvents
+- CrowdStrike: use #event_simpleName= LogScale syntax
+- SentinelOne: use Power Query syntax with EventType, pipes, columns
+- Tags should capture: threat actor names, malware names, attack techniques, campaign identifiers
+- technique_ids must be valid MITRE ATT&CK IDs from the NLP extraction above"""
+
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+        chat = LlmChat(
+            api_key=os.environ.get("EMERGENT_LLM_KEY", ""),
+            session_id=str(uuid.uuid4()),
+            system_message="You are a senior threat intelligence analyst and threat hunter. You produce precise, actionable hunting hypotheses and platform-specific detection queries."
+        )
+        chat.with_model("openai", "gpt-4o")
+        resp_text = await chat.send_message(UserMessage(text=prompt))
+
+        cleaned = resp_text.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+        m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if m:
+            data = json.loads(m.group(0))
+            return data.get("hypotheses", [])
+    except Exception as e:
+        logger.error(f"LLM hypothesis generation failed: {e}")
+    return None
+
+
+def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
+    """Structure LLM-generated hypotheses with proper IDs and NLP TTP tagging."""
+    hypotheses = []
+    ttp_set = {t[0] for t in nlp_ttps}
+    for i, h in enumerate(llm_hyps):
+        technique_ids = h.get("technique_ids", [])
+        if not technique_ids and nlp_ttps:
+            technique_ids = [nlp_ttps[min(i, len(nlp_ttps) - 1)][0]]
+        primary_tid = technique_ids[0] if technique_ids else "T0000"
+        name, tactic_fallback = MITRE_NAMES.get(primary_tid, (primary_tid, h.get("tactic", "Unknown")))
+        tactic = h.get("tactic", tactic_fallback)
+        tags = list(set(h.get("tags", [])))
+        for tid in technique_ids:
+            if tid in ttp_set:
+                tags.append(f"nlp-confirmed")
+                break
+        hyp_id = f"llm_{primary_tid}_{i}"
+        hypotheses.append({
+            "id": hyp_id,
+            "title": h.get("title", f"Hypothesis {i+1}"),
+            "text": h.get("text", ""),
+            "tactic": tactic,
+            "technique_id": primary_tid,
+            "technique_ids": technique_ids,
+            "technique_name": name,
+            "confidence": h.get("confidence", "Medium"),
+            "confidence_score": float(h.get("confidence_score", 0.5)),
+            "tags": list(set(tags)),
+            "llm_validation": None,
+            "source": "llm",
+        })
+    hypotheses.sort(key=lambda x: x["confidence_score"], reverse=True)
+    return hypotheses
+
+
+def build_queries_from_llm(llm_hyps):
+    """Extract platform queries from LLM-generated hypotheses."""
+    queries = []
+    seen = set()
+    for h in llm_hyps:
+        technique_ids = h.get("technique_ids", [])
+        primary_tid = technique_ids[0] if technique_ids else "T0000"
+        name, tactic = MITRE_NAMES.get(primary_tid, (primary_tid, h.get("tactic", "Unknown")))
+        q_data = h.get("queries", {})
+        for platform in ["sigma", "kql", "crowdstrike", "sentinelone"]:
+            query_text = q_data.get(platform, "")
+            if query_text and query_text.strip():
+                dedup_key = f"{primary_tid}_{platform}"
+                if dedup_key not in seen:
+                    seen.add(dedup_key)
+                    queries.append({
+                        "technique_id": primary_tid,
+                        "technique_name": name,
+                        "tactic": tactic,
+                        "platform": platform,
+                        "query": query_text.strip(),
+                        "source": "llm",
+                    })
+    return queries
+
+
 @api_router.post("/analysis/run")
 async def run_analysis(req: AnalyzeReq, request: Request):
     user = await get_current_user(request)
     nlp_results = run_full_analysis(req.text)
-    hypotheses = generate_hypotheses(nlp_results["tfidf_ttps"], nlp_results["categories"])
-    ttp_ids = [t[0] for t in nlp_results["tfidf_ttps"]]
-    queries = get_all_queries_for_ttps(ttp_ids)
-    for q in queries:
-        name, tactic = MITRE_NAMES.get(q["technique_id"], (q["technique_id"], "Unknown"))
-        q["technique_name"] = name
-        q["tactic"] = tactic
+
+    # Try LLM generation first
+    llm_hyps = await llm_generate_analysis(req.text, nlp_results, req.title)
+
+    if llm_hyps and len(llm_hyps) > 0:
+        hypotheses = build_hypotheses_from_llm(llm_hyps, nlp_results["tfidf_ttps"])
+        queries = build_queries_from_llm(llm_hyps)
+        # Augment with behavioral anchor queries for any TTPs not covered by LLM
+        llm_tids = {q["technique_id"] for q in queries}
+        for ttp_pair in nlp_results["tfidf_ttps"]:
+            tid = ttp_pair[0]
+            if tid not in llm_tids:
+                from behavioral_anchors import BEHAVIORAL_ANCHORS
+                if tid in BEHAVIORAL_ANCHORS:
+                    for platform, query in BEHAVIORAL_ANCHORS[tid].items():
+                        name, tactic = MITRE_NAMES.get(tid, (tid, "Unknown"))
+                        queries.append({"technique_id": tid, "technique_name": name, "tactic": tactic, "platform": platform, "query": query, "source": "anchor"})
+        gen_source = "llm"
+    else:
+        # Fallback to template-based generation
+        hypotheses = generate_hypotheses(nlp_results["tfidf_ttps"], nlp_results["categories"])
+        for h in hypotheses:
+            h["tags"] = []
+            h["title"] = f"{h['technique_name']} ({h['technique_id']})"
+            h["technique_ids"] = [h["technique_id"]]
+            h["source"] = "template"
+        ttp_ids = [t[0] for t in nlp_results["tfidf_ttps"]]
+        queries = get_all_queries_for_ttps(ttp_ids)
+        for q in queries:
+            name, tactic = MITRE_NAMES.get(q["technique_id"], (q["technique_id"], "Unknown"))
+            q["technique_name"] = name
+            q["tactic"] = tactic
+            q["source"] = "anchor"
+        gen_source = "template"
+
     analysis_id = str(uuid.uuid4())
     doc = {
         "id": analysis_id,
@@ -245,6 +415,7 @@ async def run_analysis(req: AnalyzeReq, request: Request):
         "title": req.title[:200],
         "text_preview": req.text[:500],
         "text_full": req.text,
+        "generation_source": gen_source,
         "nlp_results": {
             "tfidf_ttps": nlp_results["tfidf_ttps"],
             "categories": nlp_results["categories"],
@@ -314,6 +485,35 @@ async def get_all_queries(request: Request, platform: Optional[str] = None):
             q["analysis_title"] = a.get("title", "")
             all_queries.append(q)
     return all_queries
+
+# --- Hypothesis Tagging ---
+class TagReq(BaseModel):
+    tags: List[str]
+
+@api_router.put("/analysis/{analysis_id}/hypothesis/{hyp_id}/tags")
+async def update_hypothesis_tags(analysis_id: str, hyp_id: str, req: TagReq, request: Request):
+    user = await get_current_user(request)
+    doc = await db.analyses.find_one({"id": analysis_id, "user_id": str(user["_id"])})
+    if not doc:
+        raise HTTPException(404, "Analysis not found")
+    for i, h in enumerate(doc.get("hypotheses", [])):
+        if h["id"] == hyp_id:
+            clean_tags = list(set(t.strip().lower() for t in req.tags if t.strip()))
+            await db.analyses.update_one({"id": analysis_id}, {"$set": {f"hypotheses.{i}.tags": clean_tags}})
+            return {"tags": clean_tags}
+    raise HTTPException(404, "Hypothesis not found")
+
+@api_router.get("/tags")
+async def get_all_tags(request: Request):
+    user = await get_current_user(request)
+    cursor = db.analyses.find({"user_id": str(user["_id"])}, {"_id": 0, "hypotheses.tags": 1})
+    analyses = await cursor.to_list(200)
+    all_tags = set()
+    for a in analyses:
+        for h in a.get("hypotheses", []):
+            for t in h.get("tags", []):
+                all_tags.add(t)
+    return sorted(all_tags)
 
 # --- LLM Validation ---
 @api_router.post("/analysis/{analysis_id}/validate/{hyp_id}")
