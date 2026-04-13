@@ -1,35 +1,16 @@
-# TH-Agent v3 - Product Requirements Document
+# TH-Agent v3 - PRD
 
 ## Architecture
-- **Frontend**: React 19 + Tailwind CSS + Shadcn UI + react-syntax-highlighter
-- **Backend**: FastAPI + Motor (async MongoDB) + scikit-learn + BeautifulSoup + pytesseract
-- **LLM**: Claude 4 Sonnet (primary) + GPT-4o (fallback) via Emergent LLM key + OpenRouter
-- **Auth**: JWT (httpOnly cookies) + bcrypt
-- **OCR**: Tesseract + Pillow
+- Frontend: React 19 + Tailwind + react-syntax-highlighter
+- Backend: FastAPI + Motor + scikit-learn + BeautifulSoup + httpx (async) + pytesseract
+- LLM: Claude 4 Sonnet (primary) + GPT-4o (fallback) via Emergent LLM key
+- Auth: JWT httpOnly cookies + bcrypt
 
 ## Analysis Pipeline
-```
-Article (URL/Text/OCR) → NLP Engine (TTP extraction, IOCs, entities, behaviors)
-                       → LLM Generation (Claude 4 Sonnet / GPT-4o fallback)
-                         → Contextual hypotheses with titles, tags, technique mappings
-                         → Platform queries (Sigma, KQL, CrowdStrike, SentinelOne)
+Article (URL/Text/OCR) → NLP (TTP extraction, IOCs, entities, behaviors)
+                       → LLM (Claude/GPT-4o) → Contextual hypotheses + platform queries
                        → Behavioral anchor augmentation for uncovered TTPs
-```
 
-## Implemented Features
-- JWT auth, admin seeding, brute force protection
-- Article ingestion: URL fetch (SSL fallback, paragraph extraction fallback), manual text, image OCR
-- NLP: TF-IDF TTP mapping, IOC regex, entity recognition, behavior extraction
-- LLM hypothesis + query generation (Claude primary, GPT-4o fallback, template last resort)
-- Hypothesis tagging (auto LLM + manual), grouping (by tactic/tag/confidence)
-- Multi-platform queries: Sigma YAML, KQL/MDE, CrowdStrike LogScale, SentinelOne Power Query
-- Bulk LLM validation, single validation
-- Dashboard overview with aggregate stats
-- Export: Excel + CSV
-- Analysis history, hypothesis collection, query collection with platform sub-menus
-
-## Testing: 100% backend / 90% frontend
-
-## Backlog
-- P1: Batch URL ingestion, time-range dashboard filtering, shareable hunt packages
-- P2: Team workspaces, STIX/TAXII feeds, threat hunt playbook PDF export
+## URL Fetch: async httpx with 3 retries, SSL fallback, og:title extraction, paragraph-based content fallback
+## Testing: 100% backend / 95% frontend
+## Backlog: P1: batch URL ingestion, time-range dashboard filtering

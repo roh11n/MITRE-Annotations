@@ -22,12 +22,16 @@ export default function NewAnalysis() {
     setFetchLoading(true);
     setError('');
     try {
-      const { data } = await api.post('/analysis/ingest-url', { url: url.trim() });
+      const { data } = await api.post('/analysis/ingest-url', { url: url.trim() }, { timeout: 90000 });
       setText(data.text);
       setTitle(data.title);
       setTab('text');
     } catch (e) {
-      setError(e.response?.data?.detail || 'Failed to fetch URL');
+      if (e.code === 'ECONNABORTED' || e.message?.includes('timeout')) {
+        setError('Request timed out. The site may be slow — try again or paste the text manually.');
+      } else {
+        setError(e.response?.data?.detail || e.message || 'Failed to fetch URL. Check the URL and try again.');
+      }
     }
     setFetchLoading(false);
   };

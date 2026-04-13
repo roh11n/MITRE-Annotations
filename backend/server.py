@@ -201,53 +201,89 @@ async def ingest_url(req: IngestURLReq, request: Request):
     await get_current_user(request)
     if not BS4_OK:
         raise HTTPException(500, "BeautifulSoup not available")
-    try:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.5",
-        }
-        session = requests.Session()
-        session.headers.update(headers)
-        # Try with SSL first, fallback without
+    import httpx
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate",
+        "Connection": "keep-alive",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    resp = None
+    # Async HTTP fetch with retries and SSL fallback
+    for attempt in range(3):
         try:
-            resp = session.get(req.url, timeout=45, allow_redirects=True, verify=True)
-        except requests.exceptions.SSLError:
-            resp = session.get(req.url, timeout=45, allow_redirects=True, verify=False)
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.content, "lxml")
-        for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe"]):
-            tag.decompose()
-        title_el = soup.find("h1") or soup.find("title")
-        title = title_el.get_text(strip=True) if title_el else "Untitled"
-        # Try multiple content selectors
-        content = None
-        for sel in ["article", '[role="main"]', ".post-content", ".entry-content", ".article-content", ".blog-content", ".content-body", "main", ".main-content", "#content"]:
-            content = soup.select_one(sel)
-            if content and len(content.get_text()) > 500:
+            verify_ssl = attempt < 2  # last attempt disables SSL verify
+            async with httpx.AsyncClient(follow_redirects=True, verify=verify_ssl, timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+                resp = await client.get(req.url, headers=headers)
+                resp.raise_for_status()
                 break
-        text = content.get_text(separator="\n", strip=True) if content else ""
-        # Fallback: paragraph-based extraction
-        if len(text) < 200:
-            paragraphs = soup.find_all("p")
-            text = "\n".join(p.get_text(strip=True) for p in paragraphs if len(p.get_text(strip=True)) > 30)
-        # Last fallback: body text
-        if len(text) < 200:
-            body = soup.find("body")
-            if body:
-                text = body.get_text(separator="\n", strip=True)
-        text = re.sub(r"\n\s*\n+", "\n\n", text)
-        if len(text) < 100:
-            raise HTTPException(400, "Content too short or could not extract meaningful text from this page")
-        return {"title": title[:200], "text": text[:50000], "url": req.url}
-    except HTTPException:
-        raise
-    except requests.exceptions.Timeout:
-        raise HTTPException(400, "URL request timed out. The site may be slow or blocking requests.")
-    except requests.exceptions.ConnectionError as e:
-        raise HTTPException(400, f"Cannot connect to the URL. Check the URL or try again later. ({str(e)[:80]})")
-    except requests.RequestException as e:
-        raise HTTPException(400, f"Failed to fetch URL: {str(e)[:150]}")
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(400, f"Server returned error {e.response.status_code} for this URL")
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            if attempt == 2:
+                raise HTTPException(400, f"Cannot connect to this URL after 3 attempts. The site may be blocking automated requests or is unreachable.")
+            await asyncio.sleep(1)
+        except httpx.TimeoutException:
+            if attempt == 2:
+                raise HTTPException(400, "URL request timed out after multiple attempts. The site may be very slow.")
+            await asyncio.sleep(1)
+        except Exception as e:
+            if attempt == 2:
+                raise HTTPException(400, f"Failed to fetch URL: {str(e)[:150]}")
+            await asyncio.sleep(1)
+
+    if resp is None:
+        raise HTTPException(400, "Failed to fetch URL after all retries")
+
+    try:
+        soup = BeautifulSoup(resp.text, "lxml")
+    except Exception:
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+    # Extract title BEFORE decomposing any tags
+    title = "Untitled"
+    og_title = soup.find("meta", property="og:title")
+    if og_title and og_title.get("content"):
+        title = og_title["content"].strip()
+    else:
+        meta_title = soup.find("meta", attrs={"name": "title"})
+        if meta_title and meta_title.get("content"):
+            title = meta_title["content"].strip()
+        else:
+            h1 = soup.find("h1")
+            if h1:
+                title = h1.get_text(strip=True)
+            else:
+                title_tag = soup.find("title")
+                if title_tag:
+                    title = title_tag.get_text(strip=True)
+
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside", "noscript", "iframe", "svg"]):
+        tag.decompose()
+    # Try multiple content selectors
+    content = None
+    for sel in ["article", '[role="main"]', ".post-content", ".entry-content", ".article-content",
+                ".blog-content", ".content-body", "main", ".main-content", "#content",
+                '[class*="article"]', '[class*="post"]', '[class*="blog"]', ".story-body"]:
+        content = soup.select_one(sel)
+        if content and len(content.get_text()) > 500:
+            break
+    text = content.get_text(separator="\n", strip=True) if content else ""
+    # Fallback: paragraph-based extraction
+    if len(text) < 200:
+        paragraphs = soup.find_all("p")
+        text = "\n".join(p.get_text(strip=True) for p in paragraphs if len(p.get_text(strip=True)) > 30)
+    # Last fallback: body text
+    if len(text) < 200:
+        body = soup.find("body")
+        if body:
+            text = body.get_text(separator="\n", strip=True)
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    if len(text) < 100:
+        raise HTTPException(400, "Content too short or could not extract meaningful text from this page. Try pasting the text manually.")
+    return {"title": title[:200], "text": text[:50000], "url": req.url}
 
 # --- Analysis Pipeline ---
 async def llm_generate_analysis(text, nlp_results, title):
