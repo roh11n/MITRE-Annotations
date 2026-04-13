@@ -188,6 +188,15 @@ export default function AnalysisView() {
     setEmailSending(false);
   };
 
+  const handleDownloadReport = async () => {
+    try {
+      const resp = await api.get(`/analysis/${id}/report-html`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([resp.data]));
+      const a = document.createElement('a'); a.href = url; a.download = `th_agent_report_${id.slice(0, 8)}.html`; a.click();
+      window.URL.revokeObjectURL(url);
+    } catch {}
+  };
+
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#007AFF]" size={24} /></div>;
   if (!data) return <div className="text-[#FF3B30] font-ibm">Analysis not found</div>;
 
@@ -219,21 +228,33 @@ export default function AnalysisView() {
       {emailModal && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => setEmailModal(false)}>
           <div className="bg-[#111111] border border-[#27272A] rounded-sm p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
-            <h3 className="font-outfit text-base font-medium text-white mb-1">Email Report</h3>
-            <p className="text-xs text-[#71717A] font-ibm mb-4">Send hypotheses, descriptions, tactics, techniques, queries and detection reasoning in a formatted report</p>
-            <input data-testid="email-input" type="email" value={emailAddr} onChange={e => setEmailAddr(e.target.value)}
-              placeholder="recipient@example.com" className="w-full bg-[#050505] border border-[#27272A] text-white px-3 py-2.5 rounded-sm font-mono text-sm focus:border-[#007AFF] outline-none mb-4"
-              onKeyDown={e => { if (e.key === 'Enter') handleEmail(); }}
-            />
-            {emailStatus === 'sent' && <p className="text-[#32D74B] text-xs font-ibm mb-3 flex items-center gap-1"><Check size={12} /> Report sent successfully!</p>}
-            {emailStatus && emailStatus !== 'sent' && <p className="text-[#FF3B30] text-xs font-ibm mb-3">{emailStatus}</p>}
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setEmailModal(false)} className="text-[#71717A] px-3 py-1.5 text-xs font-ibm hover:text-white">Cancel</button>
-              <button data-testid="send-email-button" onClick={handleEmail} disabled={emailSending || !emailAddr.trim()}
-                className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-1.5">
-                {emailSending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
-                {emailSending ? 'Sending...' : 'Send Report'}
+            <h3 className="font-outfit text-base font-medium text-white mb-1">Share Report</h3>
+            <p className="text-xs text-[#71717A] font-ibm mb-4">Send or download the full hunt report with hypotheses, tactics, techniques, queries, and detection reasoning</p>
+            
+            <div className="mb-4">
+              <button data-testid="download-report-html" onClick={handleDownloadReport}
+                className="w-full bg-[#161616] border border-[#27272A] text-white px-4 py-2.5 rounded-sm text-sm font-ibm hover:bg-[#1a1a1a] transition-colors flex items-center justify-center gap-2 mb-3">
+                <Download size={14} /> Download HTML Report
               </button>
+              <p className="text-[10px] text-[#71717A] font-ibm text-center">Open in browser or attach to any email client</p>
+            </div>
+
+            <div className="border-t border-[#27272A] pt-4 mt-4">
+              <label className="text-xs text-[#A1A1AA] font-ibm mb-2 block">Or send directly via email</label>
+              <input data-testid="email-input" type="email" value={emailAddr} onChange={e => setEmailAddr(e.target.value)}
+                placeholder="recipient@example.com" className="w-full bg-[#050505] border border-[#27272A] text-white px-3 py-2.5 rounded-sm font-mono text-sm focus:border-[#007AFF] outline-none mb-3"
+                onKeyDown={e => { if (e.key === 'Enter') handleEmail(); }}
+              />
+              {emailStatus === 'sent' && <p className="text-[#32D74B] text-xs font-ibm mb-3 flex items-center gap-1"><Check size={12} /> Report sent successfully!</p>}
+              {emailStatus && emailStatus !== 'sent' && <p className="text-[#FF3B30] text-xs font-ibm mb-3">{emailStatus}</p>}
+              <div className="flex gap-2 justify-end">
+                <button onClick={() => setEmailModal(false)} className="text-[#71717A] px-3 py-1.5 text-xs font-ibm hover:text-white">Cancel</button>
+                <button data-testid="send-email-button" onClick={handleEmail} disabled={emailSending || !emailAddr.trim()}
+                  className="bg-[#007AFF] text-white px-4 py-1.5 rounded-sm text-xs font-ibm hover:bg-[#0066D6] disabled:opacity-50 flex items-center gap-1.5">
+                  {emailSending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                  {emailSending ? 'Sending...' : 'Send Email'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

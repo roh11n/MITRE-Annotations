@@ -1017,23 +1017,52 @@ async def email_report(analysis_id: str, req: EmailReportReq, request: Request):
     doc = await db.analyses.find_one({"id": analysis_id, "user_id": str(user["_id"])}, {"_id": 0})
     if not doc:
         raise HTTPException(404, "Analysis not found")
-    resend_key = os.environ.get("RESEND_API_KEY", "")
-    if not resend_key:
-        raise HTTPException(400, "Email sending is not configured yet. To enable: sign up at resend.com, get an API key, and add RESEND_API_KEY to backend .env file.")
-    import resend
-    resend.api_key = resend_key
-    sender = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
     html = _build_email_html(doc)
-    try:
-        result = await asyncio.to_thread(resend.Emails.send, {
-            "from": sender,
-            "to": [req.recipient_email],
-            "subject": f"TH-Agent Report: {doc.get('title', 'Threat Hunt Report')}"[:100],
-            "html": html,
-        })
-        return {"status": "sent", "email_id": result.get("id", ""), "to": req.recipient_email}
-    except Exception as e:
-        raise HTTPException(500, f"Failed to send email: {str(e)[:200]}")
+    subject = f"TH-Agent Report: {doc.get('title', 'Threat Hunt Report')}"[:100]
+    # Try Resend first
+    resend_key = os.environ.get("RESEND_API_KEY", "")
+    if resend_key:
+        import resend
+        resend.api_key = resend_key
+        sender = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
+        try:
+            result = await asyncio.to_thread(resend.Emails.send, {"from": sender, "to": [req.recipient_email], "subject": subject, "html": html})
+            return {"status": "sent", "email_id": result.get("id", ""), "to": req.recipient_email}
+        except Exception as e:
+            logger.warning(f"Resend failed: {e}")
+    # Fallback: Gmail SMTP
+    gmail_user = os.environ.get("GMAIL_USER", "")
+    gmail_pass = os.environ.get("GMAIL_APP_PASSWORD", "")
+    if gmail_user and gmail_pass:
+        import smtplib
+        from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = gmail_user
+            msg["To"] = req.recipient_email
+            msg.attach(MIMEText(html, "html"))
+            def _send():
+                with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+                    s.login(gmail_user, gmail_pass)
+                    s.sendmail(gmail_user, [req.recipient_email], msg.as_string())
+            await asyncio.to_thread(_send)
+            return {"status": "sent", "email_id": "gmail", "to": req.recipient_email}
+        except Exception as e:
+            raise HTTPException(500, f"Gmail SMTP failed: {str(e)[:200]}")
+    raise HTTPException(400, "Resend free tier only allows sending to your own verified email. To send to any address, either: (1) Verify a custom domain at resend.com/domains, or (2) Add GMAIL_USER and GMAIL_APP_PASSWORD to .env for Gmail SMTP. You can also use the 'Download Report' button to save and forward manually.")
+
+@api_router.get("/analysis/{analysis_id}/report-html")
+async def download_html_report(analysis_id: str, request: Request):
+    user = await get_current_user(request)
+    doc = await db.analyses.find_one({"id": analysis_id, "user_id": str(user["_id"])}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Analysis not found")
+    html = _build_email_html(doc)
+    buf = io.BytesIO(html.encode("utf-8"))
+    filename = f"th_agent_report_{analysis_id[:8]}.html"
+    return StreamingResponse(buf, media_type="text/html", headers={"Content-Disposition": f"attachment; filename={filename}"})
 
 # --- Health ---
 @api_router.get("/")
