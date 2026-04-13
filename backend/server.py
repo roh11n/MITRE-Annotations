@@ -202,40 +202,60 @@ async def ingest_url(req: IngestURLReq, request: Request):
     if not BS4_OK:
         raise HTTPException(500, "BeautifulSoup not available")
     import httpx
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Accept-Encoding": "gzip, deflate",
-        "Connection": "keep-alive",
-        "Upgrade-Insecure-Requests": "1",
-    }
+    user_agents = [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+    ]
     resp = None
-    # Async HTTP fetch with retries and SSL fallback
+    last_error = None
     for attempt in range(3):
         try:
-            verify_ssl = attempt < 2  # last attempt disables SSL verify
-            async with httpx.AsyncClient(follow_redirects=True, verify=verify_ssl, timeout=httpx.Timeout(60.0, connect=15.0)) as client:
-                resp = await client.get(req.url, headers=headers)
+            verify_ssl = attempt < 2
+            h = {
+                "User-Agent": user_agents[attempt % len(user_agents)],
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Accept-Encoding": "gzip, deflate",
+                "Connection": "keep-alive",
+                "Upgrade-Insecure-Requests": "1",
+                "Referer": "https://www.google.com/",
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "cross-site",
+                "Cache-Control": "max-age=0",
+            }
+            async with httpx.AsyncClient(follow_redirects=True, verify=verify_ssl, timeout=httpx.Timeout(60.0, connect=15.0), http2=False) as client:
+                resp = await client.get(req.url, headers=h)
+                if resp.status_code == 403 and attempt < 2:
+                    resp = None
+                    await asyncio.sleep(2)
+                    continue
                 resp.raise_for_status()
                 break
         except httpx.HTTPStatusError as e:
-            raise HTTPException(400, f"Server returned error {e.response.status_code} for this URL")
-        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            if attempt == 2:
-                raise HTTPException(400, f"Cannot connect to this URL after 3 attempts. The site may be blocking automated requests or is unreachable.")
-            await asyncio.sleep(1)
+            last_error = f"Server returned {e.response.status_code}. The site may be blocking automated access."
+            if attempt < 2:
+                await asyncio.sleep(2)
+                continue
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            last_error = "Cannot connect to this URL. The site may be unreachable."
+            if attempt < 2:
+                await asyncio.sleep(1)
+                continue
         except httpx.TimeoutException:
-            if attempt == 2:
-                raise HTTPException(400, "URL request timed out after multiple attempts. The site may be very slow.")
-            await asyncio.sleep(1)
+            last_error = "URL request timed out. The site may be very slow."
+            if attempt < 2:
+                await asyncio.sleep(1)
+                continue
         except Exception as e:
-            if attempt == 2:
-                raise HTTPException(400, f"Failed to fetch URL: {str(e)[:150]}")
-            await asyncio.sleep(1)
+            last_error = f"Failed to fetch URL: {str(e)[:150]}"
+            if attempt < 2:
+                await asyncio.sleep(1)
+                continue
 
     if resp is None:
-        raise HTTPException(400, "Failed to fetch URL after all retries")
+        raise HTTPException(400, last_error or "Failed to fetch URL after all retries. Try pasting the article text manually.")
 
     try:
         soup = BeautifulSoup(resp.text, "lxml")

@@ -30,7 +30,13 @@ export default function NewAnalysis() {
       if (e.code === 'ECONNABORTED' || e.message?.includes('timeout')) {
         setError('Request timed out. The site may be slow — try again or paste the text manually.');
       } else {
-        setError(e.response?.data?.detail || e.message || 'Failed to fetch URL. Check the URL and try again.');
+        const detail = e.response?.data?.detail || e.message || '';
+        const status = e.response?.status;
+        if (status === 403 || detail.includes('403')) {
+          setError('This site is blocking automated access (403 Forbidden). Please copy the article text and paste it in the "Paste Text" tab instead.');
+        } else {
+          setError(detail || 'Failed to fetch URL. Check the URL and try again.');
+        }
       }
     }
     setFetchLoading(false);
