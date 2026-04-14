@@ -333,18 +333,45 @@ NLP-EXTRACTED CONTEXT:
 
 ### DEDUPLICATION
 - Do NOT create duplicate or overlapping hypotheses
-- Merge similar behaviors into a single hypothesis
-- Each hypothesis = one UNIQUE attacker behavior or intent
+- Merge truly identical behaviors into one hypothesis
+- But SEPARATE hypotheses for different attack stages even if they use similar tools
 
-### HYPOTHESIS COUNT
-- Depends on article complexity (minimum 3-5, no fixed upper limit)
-- More behaviors in article = more hypotheses
+### HYPOTHESIS COUNT (CRITICAL — GENERATE MORE)
+- Minimum: 3 hypotheses even for simple articles
+- For detailed articles: generate 6-12 hypotheses
+- Rule: ONE hypothesis per DISTINCT attacker behavior or technique observed
+- Each MITRE technique mentioned = its own hypothesis
+- Different attack phases = separate hypotheses even if same tool is used
+
+Examples of SEPARATE hypotheses (do NOT merge these):
+- Initial access exploitation → separate hypothesis
+- Web shell deployment → separate hypothesis
+- Encoded PowerShell execution → separate hypothesis
+- Tool download via certutil/bitsadmin → separate hypothesis
+- Credential dumping → separate hypothesis
+- Lateral movement via SMB → separate hypothesis
+- Lateral movement via PsExec → separate hypothesis (different from SMB)
+- Scheduled task persistence → separate hypothesis
+- Registry persistence → separate hypothesis (different from schtasks)
+- Security tool disabling → separate hypothesis
+- Shadow copy deletion → separate hypothesis
+- Data staging/collection → separate hypothesis
+- Data exfiltration → separate hypothesis
+- Ransomware deployment/encryption → separate hypothesis
+- C2 beaconing/communication → separate hypothesis
+- Process injection → separate hypothesis
+- LOLBin abuse → separate hypothesis
+- DNS tunneling → separate hypothesis
+- Account creation → separate hypothesis
+- Privilege escalation → separate hypothesis
+
+Count the distinct behaviors in the article above and generate AT LEAST that many hypotheses. Each must be valid, testable, and have actionable detection queries.
 
 ### HYPOTHESIS STRUCTURE
 Each hypothesis MUST have:
 - "title": Concise descriptive title
-- "description": What to hunt for, specific to article behaviors
-- "why_it_matters": Detection logic reasoning — WHY this behavior is suspicious and what it indicates
+- "description": What specifically to hunt for — include process names, paths, command-line patterns, network behaviors. Must be actionable enough for a SOC analyst to test immediately.
+- "why_it_matters": Detection logic reasoning — WHY this behavior is suspicious, what attack stage it indicates, and what it means if found
 - "tactic": MITRE ATT&CK tactic
 - "technique_ids": Array of relevant MITRE technique IDs
 
