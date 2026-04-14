@@ -20,6 +20,8 @@ const PLATFORM_LABELS = {
   kql: 'KQL / MDE',
   crowdstrike: 'CrowdStrike LogScale',
   sentinelone: 'SentinelOne Power Query',
+  google_secops: 'Google SecOps (Chronicle)',
+  paloalto_xql: 'Palo Alto XDR XQL',
 };
 
 export default function QueryCollection() {

@@ -377,30 +377,57 @@ GOOD EXAMPLE:
   FileName in~ ("powershell.exe","pwsh.exe")
   | where ProcessCommandLine has_any ("-enc","-EncodedCommand","FromBase64String","-nop","-w hidden")
 
-### QUERY FORMAT REQUIREMENTS
+### QUERY FORMAT REQUIREMENTS (6 PLATFORMS)
 
 1. **Sigma**: Full YAML with title, logsource (category, product), detection (selection with wildcards, condition), level, description
 2. **KQL** (MDE): DeviceProcessEvents/DeviceNetworkEvents/DeviceRegistryEvents tables. Use has_any, contains, matches regex, in~. Include project and order by.
 3. **CrowdStrike LogScale**: #event_simpleName= syntax, regex /pattern/i, wildcard *, table() output, sort()
-4. **SentinelOne Deep Visibility**: EventType filters, CONTAINS ANYCASE, pipe columns, sort/limit
+4. **SentinelOne Power Query** — USE ONLY THESE CORRECT FIELDS:
+   Process: src.process.name, src.process.cmdline, src.process.image.path, src.process.user, src.process.parent.name, src.process.parent.image.path, src.process.pid, tgt.process.cmdline, tgt.process.uid, tgt.process.user
+   File: tgt.file.path, tgt.file.oldPath, tgt.file.size
+   Network: src.ip.address, dst.ip.address, dst.port.number, event.network.direction, event.network.protocolName
+   Registry: registry.keyPath, registry.value
+   DNS: event.dns.request, event.dns.response
+   Metadata: endpoint.name, endpoint.os, event.type, event.category, event.time, site.name
+   Task: task.name, task.path
+   Script: cmdScript.content
+   OPERATORS (pipe-based): columns, filter, sort, limit, group, join, let, parse, union, lookup
+   Example: event.type = "Process Creation" | filter src.process.image.path contains "powershell" AND tgt.process.cmdline contains "-enc" | columns endpoint.name, event.time, src.process.name, tgt.process.cmdline, src.process.parent.name | sort -event.time | limit 500
+5. **Google SecOps (Chronicle SIEM)** — UDM search:
+   Process: target.process.command_line, target.process.file.full_path, target.process.file.sha256, principal.process.command_line, principal.process.file.full_path
+   Network: target.ip, target.port, principal.ip, network.dns.questions.name
+   Metadata: metadata.event_type (PROCESS_LAUNCH, NETWORK_CONNECTION, FILE_CREATION, REGISTRY_MODIFICATION), metadata.product_name
+   User: principal.user.userid, target.user.userid
+   Example: metadata.event_type = "PROCESS_LAUNCH" AND target.process.file.full_path = /.*powershell.*/ AND target.process.command_line = /.*-enc.*|.*EncodedCommand.*/
+6. **Palo Alto XDR XQL**:
+   Dataset: dataset = xdr_data
+   Process: action_process_image_name, action_process_image_path, action_process_command_line, actor_process_image_name, actor_process_image_path, actor_process_command_line
+   File: action_file_name, action_file_path
+   Network: action_remote_ip, action_remote_port, dst_action_external_hostname
+   Registry: action_registry_key_name, action_registry_value_name, action_registry_data
+   Metadata: agent_hostname, agent_os_type, _time, event_type (PROCESS, NETWORK, FILE, REGISTRY)
+   Operators: filter, fields, comp, alter, sort, limit, dedup, union
+   Example: dataset = xdr_data | filter event_type = PROCESS and action_process_image_name ~= "powershell" | filter action_process_command_line contains "-enc" | fields agent_hostname, actor_process_image_path, action_process_command_line, _time | sort desc _time | limit 500
 
 Return ONLY valid JSON (no markdown fences):
 {{
   "hypotheses": [
     {{
       "title": "Descriptive hunt title",
-      "description": "Detailed description of what to hunt for based on article behaviors",
-      "why_it_matters": "Detection reasoning — why this is suspicious and what attack stage it indicates",
+      "description": "Detailed description of what to hunt for",
+      "why_it_matters": "Detection reasoning",
       "tactic": "MITRE Tactic Name",
       "technique_ids": ["T1059.001"],
       "confidence": "High/Medium/Low",
       "confidence_score": 0.85,
       "tags": ["relevant-tag"],
       "queries": {{
-        "sigma": "Full Sigma YAML rule with wildcards and behavioral patterns",
-        "kql": "Full KQL query with behavior-based detection",
+        "sigma": "Full Sigma YAML rule",
+        "kql": "Full KQL query for MDE",
         "crowdstrike": "Full CrowdStrike LogScale query",
-        "sentinelone": "Full SentinelOne Deep Visibility query"
+        "sentinelone": "Full SentinelOne Power Query using CORRECT fields above",
+        "google_secops": "Full Google SecOps Chronicle UDM query",
+        "paloalto_xql": "Full Palo Alto XDR XQL query"
       }}
     }}
   ]
@@ -476,7 +503,7 @@ def build_hypotheses_from_llm(llm_hyps, nlp_ttps):
         # Embed queries directly in hypothesis
         raw_queries = h.get("queries", {})
         queries = {}
-        for platform in ["sigma", "kql", "crowdstrike", "sentinelone"]:
+        for platform in ["sigma", "kql", "crowdstrike", "sentinelone", "google_secops", "paloalto_xql"]:
             q = raw_queries.get(platform, "")
             if q and q.strip():
                 queries[platform] = q.strip()
@@ -979,7 +1006,7 @@ def _build_email_html(doc):
         tags_html = " ".join(f'<span style="background:#1a3a5c;color:#60a5fa;padding:2px 6px;border-radius:3px;font-size:11px;margin-right:4px;">{t}</span>' for t in h.get("tags", []))
         queries_html = ""
         for p, q in h.get("queries", {}).items():
-            plabel = {"sigma": "Sigma", "kql": "KQL / MDE", "crowdstrike": "CrowdStrike LogScale", "sentinelone": "SentinelOne DV"}.get(p, p)
+            plabel = {"sigma": "Sigma", "kql": "KQL / MDE", "crowdstrike": "CrowdStrike LogScale", "sentinelone": "SentinelOne PQ", "google_secops": "Google SecOps", "paloalto_xql": "Palo Alto XQL"}.get(p, p)
             escaped = q.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             queries_html += f'<div style="margin-bottom:12px;"><div style="color:#60a5fa;font-size:12px;font-weight:600;margin-bottom:4px;">{plabel}</div><pre style="background:#0d1117;border:1px solid #30363d;padding:10px;border-radius:4px;color:#c9d1d9;font-size:11px;line-height:1.5;overflow-x:auto;white-space:pre-wrap;word-break:break-all;">{escaped}</pre></div>'
         why = h.get("why_it_matters", "")

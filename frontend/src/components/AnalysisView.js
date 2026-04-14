@@ -17,7 +17,8 @@ const TACTIC_COLORS = {
 };
 
 const PLATFORM_LABELS = {
-  sigma: 'Sigma', kql: 'KQL / MDE', crowdstrike: 'CrowdStrike LogScale', sentinelone: 'SentinelOne DV',
+  sigma: 'Sigma', kql: 'KQL / MDE', crowdstrike: 'CrowdStrike LogScale', sentinelone: 'SentinelOne PQ',
+  google_secops: 'Google SecOps', paloalto_xql: 'Palo Alto XQL',
 };
 
 const MITRE_NAMES = {

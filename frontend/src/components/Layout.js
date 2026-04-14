@@ -11,6 +11,8 @@ const platforms = [
   { key: 'kql', label: 'KQL / MDE' },
   { key: 'crowdstrike', label: 'CrowdStrike' },
   { key: 'sentinelone', label: 'SentinelOne' },
+  { key: 'google_secops', label: 'Google SecOps' },
+  { key: 'paloalto_xql', label: 'Palo Alto XQL' },
 ];
 
 function NavItem({ to, icon: Icon, label, end }) {
