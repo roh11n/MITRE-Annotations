@@ -69,6 +69,7 @@ class SettingsIn(BaseModel):
     discord_webhook: str | None = None
     google_cse_id: str | None = None
     google_api_key: str | None = None
+    serpapi_key: str | None = None
 
 
 # ── helpers ─────────────────────────────────────────────
@@ -88,6 +89,7 @@ async def _load_settings_overrides():
             "DISCORD_WEBHOOK": doc.get("discord_webhook"),
             "GOOGLE_CSE_ID": doc.get("google_cse_id"),
             "GOOGLE_API_KEY": doc.get("google_api_key"),
+            "SERPAPI_KEY": doc.get("serpapi_key"),
         })
 
 
@@ -259,7 +261,7 @@ async def get_settings():
         doc = {}
     # return masked (just indicate present/absent)
     out = {}
-    for k in ("ipinfo_token", "abuseipdb_key", "virustotal_key", "otx_key", "shodan_key", "discord_webhook", "google_cse_id", "google_api_key"):
+    for k in ("ipinfo_token", "abuseipdb_key", "virustotal_key", "otx_key", "shodan_key", "discord_webhook", "google_cse_id", "google_api_key", "serpapi_key"):
         v = doc.get(k) or ""
         out[k] = ("•" * 8 + v[-4:]) if v and len(v) > 4 else ""
         out[f"{k}_set"] = bool(v)
@@ -291,6 +293,14 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def _startup():
+    # Seed SerpAPI key on first boot if not already configured
+    existing = await db.settings.find_one({"_id": "api_keys"}) or {}
+    if not existing.get("serpapi_key"):
+        await db.settings.update_one(
+            {"_id": "api_keys"},
+            {"$set": {"serpapi_key": "87f7591bda346e164cfca9cdd7c2db438915d41ca6c9ab4f0f98aa88318dc917"}},
+            upsert=True,
+        )
     await _load_settings_overrides()
     logger.info("OSINT Pipeline API ready")
 

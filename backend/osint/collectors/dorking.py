@@ -41,6 +41,47 @@ class _BaseProvider:
         raise NotImplementedError
 
 
+class SerpAPIProvider(_BaseProvider):
+    """SerpAPI — real Google search results via SerpAPI gateway.
+    Honors full Google dork syntax (site:/inurl:/intitle:/filetype:/ext:/"...").
+    https://serpapi.com/search-api
+    """
+    name = "serpapi"
+    URL = "https://serpapi.com/search.json"
+
+    async def search(self, query: str, num: int) -> list[DorkEntry]:
+        api_key = settings.serpapi_key
+        if not api_key:
+            return []
+        params = {
+            "engine": "google",
+            "q": query,
+            "api_key": api_key,
+            "num": min(max(num, 1), 20),
+            "hl": "en",
+            "gl": "us",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(self.URL, params=params)
+                if r.status_code != 200:
+                    return []
+                data = r.json()
+        except Exception:
+            return []
+        out: list[DorkEntry] = []
+        for item in (data.get("organic_results") or [])[:num]:
+            href = item.get("link") or ""
+            if not href.startswith("http"):
+                continue
+            out.append(DorkEntry(
+                title=(item.get("title") or "")[:300],
+                url=href,
+                snippet=(item.get("snippet") or "")[:500],
+            ))
+        return out
+
+
 class GoogleCSEProvider(_BaseProvider):
     """Google Custom Search JSON API — reliable primary provider when a CSE
     ID + API key are configured. Free tier: 100 queries/day.
@@ -223,7 +264,8 @@ class GoogleDorker:
     def __init__(self, delay_range: tuple[float, float] = (1.2, 2.8)):
         self.delay_range = delay_range
         self.providers: list[_BaseProvider] = [
-            GoogleCSEProvider(),       # primary if google_cse_id + google_api_key are set
+            SerpAPIProvider(),         # primary if serpapi_key is set (real Google results)
+            GoogleCSEProvider(),       # secondary if google_cse_id + google_api_key are set
             DuckDuckGoProvider(),
             BingProvider(),
             MojeekProvider(),

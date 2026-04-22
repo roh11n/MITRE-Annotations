@@ -12,6 +12,7 @@ const FIELDS = [
   { k: "discord_webhook", label: "Discord Webhook", url: "https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks" },
   { k: "google_cse_id", label: "Google CSE ID  (for dorking & social monitor)", url: "https://programmablesearchengine.google.com/" },
   { k: "google_api_key", label: "Google API Key  (Custom Search enabled)", url: "https://console.cloud.google.com/apis/credentials" },
+  { k: "serpapi_key", label: "SerpAPI Key  (primary dorking provider — real Google results)", url: "https://serpapi.com/manage-api-key" },
 ];
 
 export default function Settings() {

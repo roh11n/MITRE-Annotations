@@ -72,5 +72,9 @@ class Settings:
     def google_api_key(self) -> str | None:
         return _get("GOOGLE_API_KEY")
 
+    @property
+    def serpapi_key(self) -> str | None:
+        return _get("SERPAPI_KEY")
+
 
 settings = Settings()
