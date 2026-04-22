@@ -255,6 +255,46 @@ async def delete_scan(scan_id: str):
     res = await db.scans.delete_one({"id": scan_id})
     if res.deleted_count == 0:
         raise HTTPException(404, "Scan not found")
+    await db.scan_labels.delete_many({"scan_id": scan_id})
+    return {"ok": True}
+
+
+# ── Labels (TP/FP triage for dorking & social hits) ─────
+class LabelIn(BaseModel):
+    url: str
+    label: str | None = None  # "TP" | "FP" | None (clears)
+    section: str  # "dorking" | "social"
+
+
+@api.get("/scans/{scan_id}/labels")
+async def get_labels(scan_id: str):
+    cur = db.scan_labels.find({"scan_id": scan_id}, {"_id": 0})
+    out: dict[str, dict] = {}
+    async for doc in cur:
+        out[doc["url"]] = {"label": doc.get("label"), "section": doc.get("section")}
+    return out
+
+
+@api.put("/scans/{scan_id}/labels")
+async def set_label(scan_id: str, body: LabelIn):
+    if body.label not in (None, "TP", "FP"):
+        raise HTTPException(400, "label must be TP, FP, or null")
+    if body.section not in ("dorking", "social"):
+        raise HTTPException(400, "section must be 'dorking' or 'social'")
+    key = {"scan_id": scan_id, "url": body.url}
+    if body.label is None:
+        await db.scan_labels.delete_one(key)
+    else:
+        await db.scan_labels.update_one(
+            key,
+            {"$set": {
+                **key,
+                "label": body.label,
+                "section": body.section,
+                "updated_at": now_iso(),
+            }},
+            upsert=True,
+        )
     return {"ok": True}
 
 

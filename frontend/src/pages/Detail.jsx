@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, FileText, Download, Globe, Server, Lock, Shield, Network, Camera, Search as SearchIcon, Cpu, Radar, FolderOpen, Zap, AlertTriangle, Database, ExternalLink, UserCheck, UserX, Users, Image as ImageIcon } from "lucide-react";
-import { getScan, reportUrl } from "../lib/api";
+import { getScan, reportUrl, getLabels, setLabel as apiSetLabel } from "../lib/api";
 import ScanProgress from "../components/ScanProgress";
 import SeverityBadge from "../components/SeverityBadge";
 
@@ -20,6 +20,42 @@ const Section = ({ icon: Icon, title, count, children, testId }) => (
     <div className="p-4">{children}</div>
   </section>
 );
+
+// Inline TP / FP toggle — used in Dorking and Social sections
+const LabelButtons = ({ url, section, current, onApply, testIdPrefix }) => {
+  const tpActive = current === "TP";
+  const fpActive = current === "FP";
+  const base = "font-mono text-[10px] uppercase tracking-widest px-2 py-0.5 border transition-colors";
+  return (
+    <span className="inline-flex items-center gap-1" data-testid={`${testIdPrefix}-label-row`}>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onApply(url, section, tpActive ? null : "TP"); }}
+        data-testid={`${testIdPrefix}-tp`}
+        className={`${base} ${tpActive ? "border-risk-low bg-risk-low/15 text-risk-low" : "border-border text-muted-foreground hover:border-risk-low hover:text-risk-low"}`}
+        title={tpActive ? "Remove TP label" : "Mark as True Positive"}
+      >TP</button>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onApply(url, section, fpActive ? null : "FP"); }}
+        data-testid={`${testIdPrefix}-fp`}
+        className={`${base} ${fpActive ? "border-risk-critical bg-risk-critical/15 text-risk-critical" : "border-border text-muted-foreground hover:border-risk-critical hover:text-risk-critical"}`}
+        title={fpActive ? "Remove FP label" : "Mark as False Positive"}
+      >FP</button>
+    </span>
+  );
+};
+
+// Count labels in a given section
+const countLabels = (labels, section) => {
+  let tp = 0, fp = 0;
+  Object.values(labels || {}).forEach(l => {
+    if (l?.section !== section) return;
+    if (l.label === "TP") tp++;
+    else if (l.label === "FP") fp++;
+  });
+  return { tp, fp };
+};
 
 // Explain common RDAP status codes
 const STATUS_EXPLAIN = {
@@ -144,6 +180,7 @@ export default function Detail() {
   const { id } = useParams();
   const [scan, setScan] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [labels, setLabels] = useState({});   // { url: {label, section} }
 
   useEffect(() => {
     let alive = true;
@@ -164,8 +201,25 @@ export default function Detail() {
     };
     fetch();
     interval = setInterval(fetch, 2000);
+    // Load existing labels once
+    getLabels(id).then(setLabels).catch(() => {});
     return () => { alive = false; clearInterval(interval); };
   }, [id]);
+
+  const applyLabel = async (url, section, nextLabel) => {
+    // optimistic update
+    setLabels(prev => {
+      const copy = { ...prev };
+      if (nextLabel === null) delete copy[url];
+      else copy[url] = { label: nextLabel, section };
+      return copy;
+    });
+    try {
+      await apiSetLabel(id, { url, section, label: nextLabel });
+    } catch {
+      toast.error("Failed to save label");
+    }
+  };
 
   if (loading) return <div className="max-w-7xl mx-auto p-8 font-mono text-muted-foreground">Loading…</div>;
   if (!scan) return <div className="max-w-7xl mx-auto p-8 font-mono text-risk-critical">Not found</div>;
@@ -514,26 +568,45 @@ export default function Detail() {
             </Section>
           )}
 
-          {(r.dorking?.length > 0) && (
-            <Section icon={SearchIcon} title="Dorking" count={r.dorking?.length} testId="sec-dork">
-              <ProviderHealth health={r.provider_health} />
-              {r.dorking.map((d, i) => (
-                <div key={i} className="mb-4 last:mb-0">
-                  <div className="font-mono text-xs text-cyan border-l-2 border-cyan pl-2 py-1 mb-2 break-all">{d.query}</div>
-                  {d.results?.length ? (
-                    <ul className="space-y-1 pl-4">
-                      {d.results.slice(0, 5).map((e, j) => (
-                        <li key={j} className="text-xs">
-                          <div className="text-foreground">{e.title}</div>
-                          <a href={e.url} target="_blank" rel="noreferrer" className="font-mono text-cyan hover:underline break-all">{e.url}</a>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : <p className="text-xs text-muted-foreground font-mono pl-2">No results (possibly rate-limited)</p>}
+          {(r.dorking?.length > 0) && (() => {
+            const { tp: dTp, fp: dFp } = countLabels(labels, "dorking");
+            return (
+              <Section icon={SearchIcon} title="Dorking" count={r.dorking?.length} testId="sec-dork">
+                <ProviderHealth health={r.provider_health} />
+                <div className="mb-3 flex items-center gap-3 font-mono text-[10px] uppercase tracking-widest" data-testid="dork-label-summary">
+                  <span className="text-risk-low">TP: {dTp}</span>
+                  <span className="text-risk-critical">FP: {dFp}</span>
+                  <span className="text-muted-foreground">Click TP / FP on any row to triage findings.</span>
                 </div>
-              ))}
-            </Section>
-          )}
+                {r.dorking.map((d, i) => (
+                  <div key={i} className="mb-4 last:mb-0">
+                    <div className="font-mono text-xs text-cyan border-l-2 border-cyan pl-2 py-1 mb-2 break-all">{d.query}</div>
+                    {d.results?.length ? (
+                      <ul className="space-y-2 pl-4">
+                        {d.results.slice(0, 5).map((e, j) => (
+                          <li key={j} className="text-xs">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-foreground">{e.title}</div>
+                                <a href={e.url} target="_blank" rel="noreferrer" className="font-mono text-cyan hover:underline break-all">{e.url}</a>
+                              </div>
+                              <LabelButtons
+                                url={e.url}
+                                section="dorking"
+                                current={labels[e.url]?.label}
+                                onApply={applyLabel}
+                                testIdPrefix={`dork-${i}-${j}`}
+                              />
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-xs text-muted-foreground font-mono pl-2">No results (possibly rate-limited)</p>}
+                  </div>
+                ))}
+              </Section>
+            );
+          })()}
 
           {r.social_monitor && (
             <Section icon={UserCheck} title="Social Brand Monitor" count={r.social_monitor.total_hits} testId="sec-social">
@@ -576,19 +649,25 @@ export default function Detail() {
                 const flat = r.social_monitor.platforms.flatMap(p =>
                   (p.hits || []).map(h => ({ ...h, _platform_label: p.platform_label }))
                 );
+                const { tp: sTp, fp: sFp } = countLabels(labels, "social");
                 return (
                   <div className="mb-5 border border-cyan/30" data-testid="sm-flat-table">
-                    <div className="px-3 py-2 border-b border-cyan/30 bg-cyan/5 flex items-center justify-between">
+                    <div className="px-3 py-2 border-b border-cyan/30 bg-cyan/5 flex items-center justify-between gap-3 flex-wrap">
                       <span className="font-mono text-[10px] uppercase tracking-widest text-cyan">accounts · posts · mentions</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">{flat.length} rows</span>
+                      <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-widest" data-testid="sm-label-summary">
+                        <span className="text-risk-low">TP: {sTp}</span>
+                        <span className="text-risk-critical">FP: {sFp}</span>
+                        <span className="text-muted-foreground">{flat.length} rows</span>
+                      </div>
                     </div>
-                    <div className="max-h-[420px] overflow-auto">
+                    <div className="max-h-[480px] overflow-auto">
                       <table className="w-full font-mono text-xs">
                         <thead className="sticky top-0 bg-card border-b border-border">
                           <tr className="text-[10px] uppercase tracking-widest text-muted-foreground">
                             <th className="text-left px-3 py-2">AccountName</th>
                             <th className="text-left px-3 py-2">Source</th>
                             <th className="text-left px-3 py-2">Link</th>
+                            <th className="text-left px-3 py-2 w-[110px]">Triage</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -613,6 +692,15 @@ export default function Detail() {
                                   {h.url.length > 70 ? h.url.slice(0, 70) + "…" : h.url}
                                   <ExternalLink className="h-2.5 w-2.5 flex-shrink-0" />
                                 </a>
+                              </td>
+                              <td className="px-3 py-2">
+                                <LabelButtons
+                                  url={h.url}
+                                  section="social"
+                                  current={labels[h.url]?.label}
+                                  onApply={applyLabel}
+                                  testIdPrefix={`sm-${i}`}
+                                />
                               </td>
                             </tr>
                           ))}

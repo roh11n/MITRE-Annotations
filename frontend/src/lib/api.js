@@ -13,3 +13,5 @@ export const deleteScan = (id) => api.delete(`/scans/${id}`).then(r => r.data);
 export const getSettings = () => api.get("/settings").then(r => r.data);
 export const updateSettings = (payload) => api.put("/settings", payload).then(r => r.data);
 export const reportUrl = (id) => `${API}/scans/${id}/report`;
+export const getLabels = (id) => api.get(`/scans/${id}/labels`).then(r => r.data);
+export const setLabel = (id, payload) => api.put(`/scans/${id}/labels`, payload).then(r => r.data);
