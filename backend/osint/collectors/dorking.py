@@ -45,14 +45,18 @@ class SerpAPIProvider(_BaseProvider):
     """SerpAPI — real Google search results via SerpAPI gateway.
     Honors full Google dork syntax (site:/inurl:/intitle:/filetype:/ext:/"...").
     https://serpapi.com/search-api
+
+    Returns:
+        list[DorkEntry] — results (possibly empty = valid "no hits" response)
+        None            — on actual provider failure (network/4xx/5xx)
     """
     name = "serpapi"
     URL = "https://serpapi.com/search.json"
 
-    async def search(self, query: str, num: int) -> list[DorkEntry]:
+    async def search(self, query: str, num: int) -> list[DorkEntry] | None:
         api_key = settings.serpapi_key
         if not api_key:
-            return []
+            return None
         params = {
             "engine": "google",
             "q": query,
@@ -65,10 +69,10 @@ class SerpAPIProvider(_BaseProvider):
             async with httpx.AsyncClient(timeout=15) as c:
                 r = await c.get(self.URL, params=params)
                 if r.status_code != 200:
-                    return []
+                    return None
                 data = r.json()
         except Exception:
-            return []
+            return None
         out: list[DorkEntry] = []
         for item in (data.get("organic_results") or [])[:num]:
             href = item.get("link") or ""
@@ -90,11 +94,11 @@ class GoogleCSEProvider(_BaseProvider):
     name = "google_cse"
     URL = "https://www.googleapis.com/customsearch/v1"
 
-    async def search(self, query: str, num: int) -> list[DorkEntry]:
+    async def search(self, query: str, num: int) -> list[DorkEntry] | None:
         cse_id = settings.google_cse_id
         api_key = settings.google_api_key
         if not (cse_id and api_key):
-            return []
+            return None
         params = {
             "key": api_key,
             "cx": cse_id,
@@ -105,10 +109,10 @@ class GoogleCSEProvider(_BaseProvider):
             async with httpx.AsyncClient(timeout=10) as c:
                 r = await c.get(self.URL, params=params)
                 if r.status_code != 200:
-                    return []
+                    return None
                 data = r.json()
         except Exception:
-            return []
+            return None
         out: list[DorkEntry] = []
         for item in (data.get("items") or [])[:num]:
             href = item.get("link") or ""
@@ -330,16 +334,22 @@ class GoogleDorker:
             try:
                 entries = await provider.search(query, num)
             except Exception:
-                entries = []
+                entries = None
+            # None  = provider actually failed (network/captcha/etc) → count as miss
+            # []    = provider succeeded but this specific query had 0 results → valid
+            # [...] = provider succeeded with hits
+            if entries is None:
+                self._miss[provider.name] = self._miss.get(provider.name, 0) + 1
+                await asyncio.sleep(random.uniform(0.3, 0.8))
+                continue
+            # Provider succeeded (possibly with empty result)
+            self._miss[provider.name] = 0
+            self._success[provider.name] = self._success.get(provider.name, 0) + 1
             if entries:
-                self._miss[provider.name] = 0  # reset on success
-                self._success[provider.name] = self._success.get(provider.name, 0) + 1
                 for e in entries:
                     if e.snippet and not re.search(r"\[src:", e.snippet):
                         e.snippet = f"[src:{provider.name}] {e.snippet}"
                     elif not e.snippet:
                         e.snippet = f"[src:{provider.name}]"
-                return entries
-            self._miss[provider.name] = self._miss.get(provider.name, 0) + 1
-            await asyncio.sleep(random.uniform(0.3, 0.8))
+            return entries
         return []

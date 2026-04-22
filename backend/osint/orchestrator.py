@@ -197,28 +197,31 @@ class Orchestrator:
         result.reputation = await self._safe(self.vt.lookup_domain(target))
 
         if not req.skip_dorking:
-            await _p("dorking", 95, "Dorking (DDG → Bing → Mojeek)")
+            await _p("dorking", 93, "Dorking")
             result.dorking = await self._safe(
                 self.dorker.run(target, custom_queries=req.dork_queries or None, use_defaults=True),
                 default=[],
             )
 
-            brand = brand_of(target)
-            if brand and len(brand) >= 2:
-                await _p("social_monitor", 97, f"Social brand monitor: {brand}")
-                result.social_monitor = await self._safe(self.social.run(
-                    brand=brand,
-                    known_handles=req.known_handles,
-                    extra_keywords=req.extra_keywords,
-                    max_results_per_query=6,
-                ))
+        # Social + image brand monitoring — run regardless of skip_dorking,
+        # since they are separate features from SEO-style dorking.
+        brand = brand_of(target)
+        if brand and len(brand) >= 2:
+            await _p("social_monitor", 96, f"Social brand monitor: {brand}")
+            result.social_monitor = await self._safe(self.social.run(
+                brand=brand,
+                known_handles=req.known_handles,
+                extra_keywords=req.extra_keywords,
+                max_results_per_query=8,
+                progress_cb=_p,
+            ))
 
-                await _p("image_search", 98, f"Image impersonation scan: {brand}")
-                result.image_search = await self._safe(self.images.run(
-                    brand=brand,
-                    extra_keywords=req.extra_keywords,
-                    per_query=15,
-                ))
+            await _p("image_search", 98, f"Image impersonation scan: {brand}")
+            result.image_search = await self._safe(self.images.run(
+                brand=brand,
+                extra_keywords=req.extra_keywords,
+                per_query=25,
+            ))
 
     # ───────────────────────── WEBSITE ─────────────────────────
     async def _website_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
