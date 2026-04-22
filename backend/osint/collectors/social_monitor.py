@@ -70,23 +70,55 @@ def _extract_handle(url: str) -> str | None:
         return None
     # Platform-specific handle position
     host = (p.netloc or "").lower()
-    if "instagram.com" in host or "threads.net" in host or "twitter.com" in host or "x.com" in host or "tiktok.com" in host:
+    # Non-profile path prefixes to skip (these are posts/content, not accounts)
+    SKIP_SEGMENTS = {
+        "reel", "reels", "p", "explore", "stories", "tv", "tag", "tags",
+        "posts", "videos", "video", "photo", "watch", "shorts", "pin",
+        "ideas", "topics", "search", "hashtag", "status", "i",
+    }
+    if "instagram.com" in host or "threads.net" in host:
+        if parts[0].lower() in SKIP_SEGMENTS:
+            return None  # it's a post, not an account
         h = parts[0].lstrip("@")
-        return h if h and not h.startswith("explore") else None
+        return h or None
+    if "twitter.com" in host or "x.com" in host:
+        if parts[0].lower() in SKIP_SEGMENTS or parts[0].lower() in {"home", "i", "hashtag"}:
+            return None
+        return parts[0].lstrip("@") or None
+    if "tiktok.com" in host:
+        # @handle/video/123 → handle
+        if parts[0].startswith("@"):
+            return parts[0].lstrip("@")
+        if parts[0].lower() in SKIP_SEGMENTS:
+            return None
+        return parts[0] or None
     if "facebook.com" in host:
-        # /pages/Name/123  or /profile.php?id=…  or /BrandName
-        return parts[1] if parts[0] == "pages" and len(parts) > 1 else parts[0]
-    if "linkedin.com" in host and parts[0] in {"in", "company"} and len(parts) > 1:
+        # /pages/Name/123  or /profile.php?id=…  or /BrandName/posts/…
+        if parts[0] == "pages" and len(parts) > 1:
+            return parts[1]
+        if parts[0].lower() in {"watch", "events", "groups", "marketplace", "sharer", "dialog"}:
+            return None
+        return parts[0] or None
+    if "linkedin.com" in host and parts[0] in {"in", "company", "school"} and len(parts) > 1:
         return parts[1]
     if "youtube.com" in host:
         if parts[0].startswith("@"):
             return parts[0].lstrip("@")
         if parts[0] in {"c", "channel", "user"} and len(parts) > 1:
             return parts[1]
-    if "reddit.com" in host and parts[0] in {"user", "u", "r"} and len(parts) > 1:
-        return f"{parts[0]}/{parts[1]}"
+        if parts[0].lower() in SKIP_SEGMENTS:
+            return None
+        return None
+    if "reddit.com" in host:
+        if parts[0] in {"user", "u"} and len(parts) > 1:
+            return f"u/{parts[1]}"
+        if parts[0] == "r" and len(parts) > 1:
+            return f"r/{parts[1]}"
+        return None
     if "pinterest.com" in host:
-        return parts[0]
+        if parts[0].lower() in SKIP_SEGMENTS:
+            return None
+        return parts[0] or None
     return parts[0]
 
 
@@ -203,6 +235,7 @@ class SocialMonitor:
         # Keep query count low per-platform to stay under engine rate limits.
         q = [
             f'{site_expr} "{brand}"',
+            f'{site_expr} "#{brand}"',                                       # hashtag posts
             f'{site_expr} {brand} (official OR verified OR giveaway OR support OR airdrop)',
         ]
         for kw in extras[:2]:

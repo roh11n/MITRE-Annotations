@@ -330,9 +330,12 @@ class Orchestrator:
 
     # ───────────────────────── SOCIAL MONITOR ─────────────────
     async def _social_monitor_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
-        await _p("social_monitor", 15, f"Scanning 9 platforms for '{req.target}'")
+        # Allow users to paste a domain (e.g. "emcure.com") and auto-derive brand ("emcure")
+        raw = req.target.strip()
+        brand = brand_of(raw) if "." in raw else raw
+        await _p("social_monitor", 15, f"Scanning 9 platforms for '{brand}'")
         res = await self._safe(self.social.run(
-            brand=req.target,
+            brand=brand,
             known_handles=req.known_handles,
             extra_keywords=req.extra_keywords,
             max_results_per_query=8,

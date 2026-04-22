@@ -572,6 +572,57 @@ export default function Detail() {
                 </div>
               )}
 
+              {r.social_monitor.total_hits > 0 && (() => {
+                const flat = r.social_monitor.platforms.flatMap(p =>
+                  (p.hits || []).map(h => ({ ...h, _platform_label: p.platform_label }))
+                );
+                return (
+                  <div className="mb-5 border border-cyan/30" data-testid="sm-flat-table">
+                    <div className="px-3 py-2 border-b border-cyan/30 bg-cyan/5 flex items-center justify-between">
+                      <span className="font-mono text-[10px] uppercase tracking-widest text-cyan">accounts · posts · mentions</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">{flat.length} rows</span>
+                    </div>
+                    <div className="max-h-[420px] overflow-auto">
+                      <table className="w-full font-mono text-xs">
+                        <thead className="sticky top-0 bg-card border-b border-border">
+                          <tr className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                            <th className="text-left px-3 py-2">AccountName</th>
+                            <th className="text-left px-3 py-2">Source</th>
+                            <th className="text-left px-3 py-2">Link</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {flat.map((h, i) => (
+                            <tr key={i} className="border-b border-border/50 hover:bg-muted/10" data-testid={`sm-row-${i}`}>
+                              <td className="px-3 py-2 text-foreground">
+                                {h.handle ? (
+                                  <span className="text-cyan">@{h.handle}</span>
+                                ) : (
+                                  <span className="text-muted-foreground italic">—</span>
+                                )}
+                                {h.classification === "SUSPICIOUS" && (
+                                  <span className="ml-2 font-mono text-[9px] text-risk-critical">● susp</span>
+                                )}
+                                {h.classification === "OFFICIAL" && (
+                                  <span className="ml-2 font-mono text-[9px] text-risk-low">● off</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">{h._platform_label}</td>
+                              <td className="px-3 py-2">
+                                <a href={h.url} target="_blank" rel="noreferrer" className="text-cyan hover:underline break-all inline-flex items-center gap-1">
+                                  {h.url.length > 70 ? h.url.slice(0, 70) + "…" : h.url}
+                                  <ExternalLink className="h-2.5 w-2.5 flex-shrink-0" />
+                                </a>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="space-y-4">
                 {r.social_monitor.platforms.map((p) => (
                   <div key={p.platform_id} className="border border-border" data-testid={`sm-p-${p.platform_id}`}>
