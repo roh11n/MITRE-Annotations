@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 class ScanRequest(BaseModel):
     target: str
-    mode: str = "domain"  # domain | website | ip | dork | shodan_search | social_monitor
+    mode: str = "domain"  # domain | website | ip | dork | shodan_search | social_monitor | image_search
     dork_queries: list[str] = Field(default_factory=list)
     known_handles: list[str] = Field(default_factory=list)
     extra_keywords: list[str] = Field(default_factory=list)
@@ -268,6 +268,24 @@ class SocialMonitorResult(BaseModel):
     total_official: int = 0
 
 
+# ─────────────── Image Search (SerpAPI) ───────────────
+class ImageHit(BaseModel):
+    query: str
+    title: str | None = None
+    thumbnail: str
+    source_url: str
+    original: str | None = None
+    source_name: str | None = None
+
+
+class ImageSearchResult(BaseModel):
+    brand: str
+    queries: list[str] = Field(default_factory=list)
+    hits: list[ImageHit] = Field(default_factory=list)
+    total: int = 0
+    error: str | None = None
+
+
 class RiskScore(BaseModel):
     risk_score: int
     severity: str
@@ -297,4 +315,5 @@ class ScanResult(BaseModel):
     cves: list[CVEDetail] = Field(default_factory=list)
     shodan_search: ShodanSearchResult | None = None
     social_monitor: SocialMonitorResult | None = None
+    image_search: ImageSearchResult | None = None
     risk: RiskScore | None = None

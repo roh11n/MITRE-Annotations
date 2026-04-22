@@ -158,6 +158,10 @@ async def create_scan(body: ScanCreate):
         if not raw:
             raise HTTPException(400, "Brand name required")
         target = raw  # preserve brand as-entered (case/spacing matters for search)
+    elif mode == "image_search":
+        if not raw or len(raw) < 2:
+            raise HTTPException(400, "Brand name required (min 2 chars)")
+        target = raw  # preserve brand as-entered (case matters for image search)
     else:
         if not target or "." not in target:
             raise HTTPException(400, "Invalid target domain")

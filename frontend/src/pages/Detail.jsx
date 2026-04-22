@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, FileText, Download, Globe, Server, Lock, Shield, Network, Camera, Search as SearchIcon, Cpu, Radar, FolderOpen, Zap, AlertTriangle, Database, ExternalLink, UserCheck, UserX, Users } from "lucide-react";
+import { ArrowLeft, FileText, Download, Globe, Server, Lock, Shield, Network, Camera, Search as SearchIcon, Cpu, Radar, FolderOpen, Zap, AlertTriangle, Database, ExternalLink, UserCheck, UserX, Users, Image as ImageIcon } from "lucide-react";
 import { getScan, reportUrl } from "../lib/api";
 import ScanProgress from "../components/ScanProgress";
 import SeverityBadge from "../components/SeverityBadge";
@@ -632,6 +632,65 @@ export default function Detail() {
                   </div>
                 ))}
               </div>
+            </Section>
+          )}
+
+          {r.image_search && (
+            <Section icon={ImageIcon} title="Brand Impersonation Images" count={r.image_search.total} testId="sec-images">
+              <div className="mb-4 grid grid-cols-2 md:grid-cols-3 gap-3">
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">Brand</div>
+                  <div className="font-mono text-sm text-cyan truncate" data-testid="img-brand">{r.image_search.brand}</div>
+                </div>
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">Queries Run</div>
+                  <div className="font-mono text-lg">{r.image_search.queries?.length || 0}</div>
+                </div>
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">Images Found</div>
+                  <div className="font-mono text-lg text-cyan" data-testid="img-total">{r.image_search.total}</div>
+                </div>
+              </div>
+
+              {r.image_search.error && (
+                <div className="mb-3 border border-yellow-500/30 bg-yellow-500/5 px-3 py-2 font-mono text-[11px] text-yellow-500" data-testid="img-error">
+                  {r.image_search.error}
+                </div>
+              )}
+
+              {r.image_search.total === 0 && !r.image_search.error && (
+                <p className="text-xs text-muted-foreground font-mono" data-testid="img-empty">No images found for this brand.</p>
+              )}
+
+              {r.image_search.hits?.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3" data-testid="img-grid">
+                  {r.image_search.hits.slice(0, 60).map((h, i) => (
+                    <a
+                      key={i}
+                      href={h.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="group border border-border bg-background hover:border-cyan transition-colors block"
+                      data-testid={`img-hit-${i}`}
+                      title={h.title || h.source_url}
+                    >
+                      <div className="aspect-square overflow-hidden bg-muted/20">
+                        <img
+                          src={h.thumbnail}
+                          alt={h.title || "image hit"}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          onError={(e) => { e.currentTarget.style.opacity = "0.25"; }}
+                        />
+                      </div>
+                      <div className="px-2 py-1.5 border-t border-border">
+                        <div className="font-mono text-[10px] text-cyan truncate">{h.source_name || new URL(h.source_url).hostname}</div>
+                        {h.title && <div className="font-mono text-[9px] text-muted-foreground truncate">{h.title}</div>}
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              )}
             </Section>
           )}
         </div>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Target, Play, AlertCircle, Globe, Server, Network, Search as SearchIcon, Database, UserCheck } from "lucide-react";
+import { Target, Play, AlertCircle, Globe, Server, Network, Search as SearchIcon, Database, UserCheck, Image as ImageIcon } from "lucide-react";
 import { createScan } from "../lib/api";
 import { Switch } from "../components/ui/switch";
 
@@ -12,6 +12,7 @@ const MODES = [
   { id: "dork", label: "Dork", icon: SearchIcon, placeholder: "example.com", desc: "Dorking only (DDG→Bing→Mojeek)." },
   { id: "shodan_search", label: "Shodan", icon: Database, placeholder: 'apache country:"US"', desc: "Search Shodan by service, product, cert, org, country, etc." },
   { id: "social_monitor", label: "Social", icon: UserCheck, placeholder: "Acme Corp", desc: "Brand impersonation hunt across 9 social platforms." },
+  { id: "image_search", label: "Images", icon: ImageIcon, placeholder: "Acme Corp", desc: "Brand impersonation image search via Google Images (SerpAPI)." },
 ];
 
 export default function Landing() {
@@ -34,6 +35,10 @@ export default function Landing() {
     if (mode === "ip" && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(t)) return "Enter a valid IPv4 (e.g. 8.8.8.8)";
     if (mode === "shodan_search") return null;
     if (mode === "social_monitor") {
+      if (t.length < 2) return "Enter a brand name (min 2 chars)";
+      return null;
+    }
+    if (mode === "image_search") {
       if (t.length < 2) return "Enter a brand name (min 2 chars)";
       return null;
     }
@@ -93,7 +98,7 @@ export default function Landing() {
         </p>
 
         {/* Mode tabs */}
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-2 mb-6" data-testid="mode-tabs">
+        <div className="grid grid-cols-2 md:grid-cols-7 gap-2 mb-6" data-testid="mode-tabs">
           {MODES.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -122,6 +127,7 @@ export default function Landing() {
                    mode === "dork" ? "target_or_keyword" :
                    mode === "shodan_search" ? "shodan_query" :
                    mode === "social_monitor" ? "brand_name" :
+                   mode === "image_search" ? "brand_name" :
                    "target_" + mode}
                 </span>
               </div>
@@ -201,8 +207,33 @@ export default function Landing() {
             </>
           )}
 
+          {mode === "image_search" && (
+            <>
+              <div className="border border-border bg-card" data-testid="img-kw-row">
+                <div className="border-b border-border px-4 py-2 flex items-center justify-between">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                    extra_keywords (optional, comma-separated — adds extra image queries)
+                  </span>
+                </div>
+                <input
+                  data-testid="img-kw-input"
+                  value={extraKw}
+                  onChange={(e) => setExtraKw(e.target.value)}
+                  placeholder="logo, banner, ad, store"
+                  className="w-full bg-transparent font-mono text-sm px-4 py-3 outline-none placeholder:text-muted-foreground/50"
+                />
+              </div>
+              <div className="border border-cyan/20 bg-cyan/5 px-4 py-3 text-xs font-mono text-cyan/80">
+                <div className="mb-2 text-[10px] uppercase tracking-widest text-cyan">Google Images search via SerpAPI</div>
+                <div className="text-muted-foreground">
+                  Runs 5+ targeted queries (logo, official, giveaway, free, login) against Google Images and returns hosting pages + thumbnails. Useful for spotting phishing sites, fake merch stores, and counterfeit social profile pics.
+                </div>
+              </div>
+            </>
+          )}
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {mode !== "dork" && mode !== "ip" && mode !== "shodan_search" && mode !== "social_monitor" && (
+            {mode !== "dork" && mode !== "ip" && mode !== "shodan_search" && mode !== "social_monitor" && mode !== "image_search" && (
               <label className="border border-border bg-card px-3 py-2 flex items-center justify-between gap-2 cursor-pointer" data-testid="toggle-skip-ss">
                 <span className="font-mono text-[10px] uppercase tracking-widest">Skip SS</span>
                 <Switch checked={skipSs} onCheckedChange={setSkipSs} />
@@ -214,7 +245,7 @@ export default function Landing() {
                 <Switch checked={skipDork} onCheckedChange={setSkipDork} />
               </label>
             )}
-            {mode !== "dork" && mode !== "shodan_search" && mode !== "social_monitor" && (
+            {mode !== "dork" && mode !== "shodan_search" && mode !== "social_monitor" && mode !== "image_search" && (
               <label className="border border-border bg-card px-3 py-2 flex items-center justify-between gap-2 cursor-pointer" data-testid="toggle-skip-ports">
                 <span className="font-mono text-[10px] uppercase tracking-widest">Skip Ports</span>
                 <Switch checked={skipPorts} onCheckedChange={setSkipPorts} />

@@ -11,6 +11,7 @@ from osint.collectors.whois_fallback import WhoisFallbackCollector
 from osint.collectors.passive_subdomains import PassiveSubdomainCollector
 from osint.collectors.dorking import GoogleDorker
 from osint.collectors.social_monitor import SocialMonitor
+from osint.collectors.image_search import ImageSearcher
 
 from osint.processors.dns_records import DNSRecordCollector
 from osint.processors.dns_resolver import DNSResolver
@@ -42,6 +43,7 @@ class Orchestrator:
         self.subs = PassiveSubdomainCollector()
         self.dorker = GoogleDorker()
         self.social = SocialMonitor(dorker=self.dorker)
+        self.images = ImageSearcher()
 
         self.dns_rec = DNSRecordCollector()
         self.dns_res = DNSResolver()
@@ -82,6 +84,8 @@ class Orchestrator:
             await self._shodan_search(req, result, _p)
         elif mode == "social_monitor":
             await self._social_monitor_scan(req, result, _p)
+        elif mode == "image_search":
+            await self._image_search_scan(req, result, _p)
         else:
             await self._domain_scan(req, result, _p)
 
@@ -209,6 +213,13 @@ class Orchestrator:
                     max_results_per_query=6,
                 ))
 
+                await _p("image_search", 98, f"Image impersonation scan: {brand}")
+                result.image_search = await self._safe(self.images.run(
+                    brand=brand,
+                    extra_keywords=req.extra_keywords,
+                    per_query=15,
+                ))
+
     # ───────────────────────── WEBSITE ─────────────────────────
     async def _website_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
         host = req.target
@@ -331,6 +342,18 @@ class Orchestrator:
             result.social_monitor = res
             await _p("social_monitor", 90,
                      f"{res.total_suspicious} suspicious / {res.total_hits} total hits")
+
+    # ───────────────────────── IMAGE SEARCH ────────────────────
+    async def _image_search_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
+        await _p("image_search", 20, f"Image search: {req.target}")
+        res = await self._safe(self.images.run(
+            brand=req.target,
+            extra_keywords=req.extra_keywords,
+            per_query=25,
+        ))
+        if res:
+            result.image_search = res
+            await _p("image_search", 90, f"{res.total} images found")
 
     # ───────────────────────── helpers ─────────────────────────
     async def _enum_dirs(self, host: str, base_url: str):
