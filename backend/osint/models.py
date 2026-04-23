@@ -286,6 +286,38 @@ class ImageSearchResult(BaseModel):
     error: str | None = None
 
 
+# ─────────────── Wayback / Archive.org ───────────────
+class WaybackSnapshot(BaseModel):
+    timestamp: str
+    display: str
+    url: str
+    archive_url: str
+
+
+class WaybackTimeline(BaseModel):
+    target: str
+    total_snapshots: int = 0
+    first_snapshot: str | None = None
+    last_snapshot: str | None = None
+    snapshots_by_year: dict[str, int] = Field(default_factory=dict)
+    recent_snapshots: list[WaybackSnapshot] = Field(default_factory=list)
+
+
+# ─────────────── GitHub leaks ───────────────
+class GitHubLeakResult(BaseModel):
+    query: str
+    results: list[DorkEntry] = Field(default_factory=list)
+
+
+# ─────────────── Scan diff / AI summary ───────────────
+class ScanDiff(BaseModel):
+    previous_scan_id: str | None = None
+    previous_scan_at: str | None = None
+    new_social_urls: list[str] = Field(default_factory=list)
+    new_dorking_urls: list[str] = Field(default_factory=list)
+    new_image_urls: list[str] = Field(default_factory=list)
+
+
 class RiskScore(BaseModel):
     risk_score: int
     severity: str
@@ -316,4 +348,6 @@ class ScanResult(BaseModel):
     shodan_search: ShodanSearchResult | None = None
     social_monitor: SocialMonitorResult | None = None
     image_search: ImageSearchResult | None = None
+    wayback: WaybackTimeline | None = None
+    github_leaks: list[GitHubLeakResult] = Field(default_factory=list)
     risk: RiskScore | None = None

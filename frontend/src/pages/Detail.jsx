@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, FileText, Download, Globe, Server, Lock, Shield, Network, Camera, Search as SearchIcon, Cpu, Radar, FolderOpen, Zap, AlertTriangle, Database, ExternalLink, UserCheck, UserX, Users, Image as ImageIcon } from "lucide-react";
-import { getScan, reportUrl, getLabels, setLabel as apiSetLabel } from "../lib/api";
+import { ArrowLeft, FileText, Download, Globe, Server, Lock, Shield, Network, Camera, Search as SearchIcon, Cpu, Radar, FolderOpen, Zap, AlertTriangle, Database, ExternalLink, UserCheck, UserX, Users, Image as ImageIcon, Sparkles, FileDown, Archive, GitBranch, Mail, Plus, Copy, X } from "lucide-react";
+import { getScan, reportUrl, execPdfUrl, fullPdfUrl, getLabels, setLabel as apiSetLabel, generateAiSummary, draftTakedown } from "../lib/api";
 import ScanProgress from "../components/ScanProgress";
 import SeverityBadge from "../components/SeverityBadge";
 
@@ -181,6 +181,9 @@ export default function Detail() {
   const [scan, setScan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [labels, setLabels] = useState({});   // { url: {label, section} }
+  const [aiSummary, setAiSummary] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [takedown, setTakedown] = useState(null);  // { to, subject, body } when open
 
   useEffect(() => {
     let alive = true;
@@ -190,6 +193,7 @@ export default function Detail() {
         const d = await getScan(id);
         if (!alive) return;
         setScan(d);
+        if (d.ai_summary && d.ai_summary.text) setAiSummary(d.ai_summary);
         setLoading(false);
         if (d.status === "completed" || d.status === "failed") {
           clearInterval(interval);
@@ -221,6 +225,34 @@ export default function Detail() {
     }
   };
 
+  const runAiSummary = async () => {
+    setAiBusy(true);
+    try {
+      const s = await generateAiSummary(id);
+      setAiSummary(s);
+    } catch {
+      toast.error("AI summary failed");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const openTakedown = async (brand, platform_id, url, handle, reasons) => {
+    try {
+      const d = await draftTakedown({ brand, platform_id, url, handle, reasons: reasons || [] });
+      setTakedown({ ...d, platform_id, url });
+    } catch {
+      toast.error("Failed to draft takedown");
+    }
+  };
+
+  const copyTakedown = () => {
+    if (!takedown) return;
+    const text = `To: ${takedown.to}\nSubject: ${takedown.subject}\n\n${takedown.body}`;
+    navigator.clipboard.writeText(text);
+    toast.success("Copied to clipboard");
+  };
+
   if (loading) return <div className="max-w-7xl mx-auto p-8 font-mono text-muted-foreground">Loading…</div>;
   if (!scan) return <div className="max-w-7xl mx-auto p-8 font-mono text-risk-critical">Not found</div>;
 
@@ -234,15 +266,43 @@ export default function Detail() {
           <ArrowLeft className="h-3.5 w-3.5" /> history
         </Link>
         {isDone && (
-          <a
-            href={reportUrl(id)}
-            target="_blank"
-            rel="noreferrer"
-            data-testid="download-report-btn"
-            className="inline-flex items-center gap-2 border border-cyan text-cyan hover:bg-cyan/10 font-mono text-xs uppercase tracking-widest px-4 py-2"
-          >
-            <Download className="h-3.5 w-3.5" /> HTML Report
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={runAiSummary}
+              disabled={aiBusy}
+              data-testid="ai-summary-btn"
+              className="inline-flex items-center gap-2 border border-cyan text-cyan hover:bg-cyan/10 font-mono text-xs uppercase tracking-widest px-4 py-2 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> {aiBusy ? "Thinking…" : (aiSummary ? "Regen AI" : "AI Summary")}
+            </button>
+            <a
+              href={execPdfUrl(id)}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="pdf-exec-btn"
+              className="inline-flex items-center gap-2 border border-cyan text-cyan hover:bg-cyan/10 font-mono text-xs uppercase tracking-widest px-4 py-2"
+            >
+              <FileDown className="h-3.5 w-3.5" /> Exec PDF
+            </a>
+            <a
+              href={fullPdfUrl(id)}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="pdf-full-btn"
+              className="inline-flex items-center gap-2 border border-border text-muted-foreground hover:text-foreground hover:border-cyan font-mono text-xs uppercase tracking-widest px-4 py-2"
+            >
+              <FileDown className="h-3.5 w-3.5" /> Full PDF
+            </a>
+            <a
+              href={reportUrl(id)}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="download-report-btn"
+              className="inline-flex items-center gap-2 border border-border text-muted-foreground hover:text-foreground hover:border-cyan font-mono text-xs uppercase tracking-widest px-4 py-2"
+            >
+              <Download className="h-3.5 w-3.5" /> HTML
+            </a>
+          </div>
         )}
       </div>
 
@@ -255,6 +315,39 @@ export default function Detail() {
       <div className="mb-8">
         <ScanProgress status={scan} />
       </div>
+
+      {/* AI Executive Summary */}
+      {isDone && aiSummary && aiSummary.text && (
+        <div className="mb-6 border border-cyan/40 bg-cyan/5 p-5" data-testid="ai-summary-panel">
+          <div className="flex items-center gap-2 mb-2">
+            <Sparkles className="h-3.5 w-3.5 text-cyan" />
+            <span className="font-mono text-[10px] uppercase tracking-widest text-cyan">Executive Summary (AI)</span>
+            {aiSummary.model && <span className="font-mono text-[10px] text-muted-foreground">· {aiSummary.model}</span>}
+          </div>
+          <div className="text-sm text-foreground whitespace-pre-wrap leading-relaxed" data-testid="ai-summary-text">{aiSummary.text}</div>
+        </div>
+      )}
+
+      {/* New since last scan diff */}
+      {isDone && scan.diff && scan.diff.previous_scan_id && (
+        (scan.diff.new_social_urls?.length + scan.diff.new_dorking_urls?.length + scan.diff.new_image_urls?.length) > 0
+      ) && (
+        <div className="mb-6 border border-yellow-500/40 bg-yellow-500/5 p-4" data-testid="diff-panel">
+          <div className="flex items-center gap-2 mb-2">
+            <Plus className="h-3.5 w-3.5 text-yellow-500" />
+            <span className="font-mono text-[10px] uppercase tracking-widest text-yellow-500">New Since Last Scan</span>
+            <span className="font-mono text-[10px] text-muted-foreground">
+              · vs {scan.diff.previous_scan_id?.slice(0, 8)}… on {scan.diff.previous_scan_at ? new Date(scan.diff.previous_scan_at).toLocaleDateString() : "—"}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-3 font-mono text-xs">
+            <div data-testid="diff-social"><span className="text-yellow-500 text-lg">{scan.diff.new_social_urls?.length || 0}</span> new social hits</div>
+            <div data-testid="diff-dork"><span className="text-yellow-500 text-lg">{scan.diff.new_dorking_urls?.length || 0}</span> new dork hits</div>
+            <div data-testid="diff-image"><span className="text-yellow-500 text-lg">{scan.diff.new_image_urls?.length || 0}</span> new images</div>
+          </div>
+          <div className="mt-2 text-[10px] font-mono text-muted-foreground">New items are marked with a yellow <span className="text-yellow-500 font-semibold">NEW</span> badge in each section.</div>
+        </div>
+      )}
 
       {isDone && r.risk && scan.mode !== "shodan_search" && scan.mode !== "dork" && (
         <div className="mb-8 border border-border bg-card p-6" data-testid="risk-summary">
@@ -568,8 +661,99 @@ export default function Detail() {
             </Section>
           )}
 
+          {/* Archive.org / Wayback timeline */}
+          {r.wayback && r.wayback.total_snapshots > 0 && (
+            <Section icon={Archive} title="Archive.org Timeline" count={r.wayback.total_snapshots} testId="sec-wayback">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">First archived</div>
+                  <div className="font-mono text-sm text-cyan" data-testid="wb-first">{r.wayback.first_snapshot || "—"}</div>
+                </div>
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">Last archived</div>
+                  <div className="font-mono text-sm text-cyan" data-testid="wb-last">{r.wayback.last_snapshot || "—"}</div>
+                </div>
+                <div className="border border-border p-3">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">Years observed</div>
+                  <div className="font-mono text-sm text-cyan">{Object.keys(r.wayback.snapshots_by_year || {}).length}</div>
+                </div>
+              </div>
+              {Object.keys(r.wayback.snapshots_by_year || {}).length > 0 && (
+                <div className="mb-4">
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest mb-2">snapshots_by_year</div>
+                  <div className="flex flex-wrap gap-1.5" data-testid="wb-year-bars">
+                    {Object.entries(r.wayback.snapshots_by_year).map(([y, c]) => (
+                      <span key={y} className="inline-flex items-center gap-1 px-2 py-1 border border-border bg-card font-mono text-[10px]">
+                        <span className="text-cyan">{y}</span>
+                        <span className="text-muted-foreground">×{c}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {r.wayback.recent_snapshots?.length > 0 && (
+                <div>
+                  <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest mb-2">recent_snapshots ({Math.min(r.wayback.recent_snapshots.length, 10)})</div>
+                  <ul className="space-y-1">
+                    {r.wayback.recent_snapshots.slice(0, 10).map((s, i) => (
+                      <li key={i} className="font-mono text-xs">
+                        <span className="text-muted-foreground">{s.display}</span>
+                        <a href={s.archive_url} target="_blank" rel="noreferrer" className="ml-2 text-cyan hover:underline break-all">
+                          {s.archive_url.length > 80 ? s.archive_url.slice(0, 80) + "…" : s.archive_url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Section>
+          )}
+
+          {/* GitHub Leak Dorking */}
+          {r.github_leaks?.length > 0 && (() => {
+            const totalHits = r.github_leaks.reduce((n, g) => n + (g.results?.length || 0), 0);
+            const newUrls = new Set(scan.diff?.new_dorking_urls || []);
+            return (
+              <Section icon={GitBranch} title="GitHub Leak Dorking" count={totalHits} testId="sec-github">
+                <div className="mb-3 font-mono text-[10px] text-muted-foreground">
+                  Curated dorks hunting source-code leaks, secrets, and config files mentioning the target.
+                </div>
+                {r.github_leaks.map((g, i) => (
+                  <div key={i} className="mb-4 last:mb-0">
+                    <div className="font-mono text-xs text-cyan border-l-2 border-cyan pl-2 py-1 mb-2 break-all">{g.query}</div>
+                    {g.results?.length ? (
+                      <ul className="space-y-2 pl-4">
+                        {g.results.slice(0, 5).map((e, j) => (
+                          <li key={j} className="text-xs">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-foreground flex items-center gap-2">
+                                  {e.title}
+                                  {newUrls.has(e.url) && <span className="font-mono text-[9px] px-1.5 py-0.5 border border-yellow-500 text-yellow-500 bg-yellow-500/10">NEW</span>}
+                                </div>
+                                <a href={e.url} target="_blank" rel="noreferrer" className="font-mono text-cyan hover:underline break-all">{e.url}</a>
+                              </div>
+                              <LabelButtons
+                                url={e.url}
+                                section="dorking"
+                                current={labels[e.url]?.label}
+                                onApply={applyLabel}
+                                testIdPrefix={`gh-${i}-${j}`}
+                              />
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-xs text-muted-foreground font-mono pl-2">No results</p>}
+                  </div>
+                ))}
+              </Section>
+            );
+          })()}
+
           {(r.dorking?.length > 0) && (() => {
             const { tp: dTp, fp: dFp } = countLabels(labels, "dorking");
+            const newUrls = new Set(scan.diff?.new_dorking_urls || []);
             return (
               <Section icon={SearchIcon} title="Dorking" count={r.dorking?.length} testId="sec-dork">
                 <ProviderHealth health={r.provider_health} />
@@ -587,7 +771,10 @@ export default function Detail() {
                           <li key={j} className="text-xs">
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0 flex-1">
-                                <div className="text-foreground">{e.title}</div>
+                                <div className="text-foreground flex items-center gap-2">
+                                  {e.title}
+                                  {newUrls.has(e.url) && <span className="font-mono text-[9px] px-1.5 py-0.5 border border-yellow-500 text-yellow-500 bg-yellow-500/10">NEW</span>}
+                                </div>
                                 <a href={e.url} target="_blank" rel="noreferrer" className="font-mono text-cyan hover:underline break-all">{e.url}</a>
                               </div>
                               <LabelButtons
@@ -650,6 +837,7 @@ export default function Detail() {
                   (p.hits || []).map(h => ({ ...h, _platform_label: p.platform_label }))
                 );
                 const { tp: sTp, fp: sFp } = countLabels(labels, "social");
+                const newSocial = new Set(scan.diff?.new_social_urls || []);
                 return (
                   <div className="mb-5 border border-cyan/30" data-testid="sm-flat-table">
                     <div className="px-3 py-2 border-b border-cyan/30 bg-cyan/5 flex items-center justify-between gap-3 flex-wrap">
@@ -668,6 +856,7 @@ export default function Detail() {
                             <th className="text-left px-3 py-2">Source</th>
                             <th className="text-left px-3 py-2">Link</th>
                             <th className="text-left px-3 py-2 w-[110px]">Triage</th>
+                            <th className="text-left px-3 py-2 w-[100px]">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -685,11 +874,14 @@ export default function Detail() {
                                 {h.classification === "OFFICIAL" && (
                                   <span className="ml-2 font-mono text-[9px] text-risk-low">● off</span>
                                 )}
+                                {newSocial.has(h.url) && (
+                                  <span className="ml-2 font-mono text-[9px] px-1 py-0.5 border border-yellow-500 text-yellow-500 bg-yellow-500/10">NEW</span>
+                                )}
                               </td>
                               <td className="px-3 py-2 text-muted-foreground">{h._platform_label}</td>
                               <td className="px-3 py-2">
                                 <a href={h.url} target="_blank" rel="noreferrer" className="text-cyan hover:underline break-all inline-flex items-center gap-1">
-                                  {h.url.length > 70 ? h.url.slice(0, 70) + "…" : h.url}
+                                  {h.url.length > 60 ? h.url.slice(0, 60) + "…" : h.url}
                                   <ExternalLink className="h-2.5 w-2.5 flex-shrink-0" />
                                 </a>
                               </td>
@@ -701,6 +893,17 @@ export default function Detail() {
                                   onApply={applyLabel}
                                   testIdPrefix={`sm-${i}`}
                                 />
+                              </td>
+                              <td className="px-3 py-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openTakedown(r.social_monitor.brand, h.platform_id, h.url, h.handle, h.reasons)}
+                                  data-testid={`sm-takedown-${i}`}
+                                  className="font-mono text-[10px] uppercase tracking-widest px-2 py-0.5 border border-border text-muted-foreground hover:border-risk-critical hover:text-risk-critical transition-colors inline-flex items-center gap-1"
+                                  title="Draft DMCA / takedown email"
+                                >
+                                  <Mail className="h-2.5 w-2.5" /> Takedown
+                                </button>
                               </td>
                             </tr>
                           ))}

@@ -1,6 +1,6 @@
 """OSINT Pipeline FastAPI backend."""
 from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -20,6 +20,10 @@ from osint.models import ScanRequest
 from osint.orchestrator import Orchestrator
 from osint.report import render_html
 from osint.config import set_overrides
+from osint.diff import compute_diff
+from osint.ai_summary import generate_summary
+from osint.exec_pdf import render_exec_pdf
+from osint.takedown import build_takedown
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -110,6 +114,14 @@ async def _run_scan(scan_id: str, req: ScanRequest):
         )
         result = await orch.run(req, progress=progress_cb)
         payload = result.model_dump(mode="json")
+
+        # Find most-recent prior scan with same target+mode (excluding current) and diff
+        prior = await db.scans.find_one(
+            {"target": req.target, "mode": req.mode, "status": "completed", "id": {"$ne": scan_id}},
+            sort=[("completed_at", -1)],
+        )
+        diff = compute_diff({"id": scan_id, "result": payload}, prior) if prior else None
+
         await db.scans.update_one(
             {"id": scan_id},
             {"$set": {
@@ -121,6 +133,7 @@ async def _run_scan(scan_id: str, req: ScanRequest):
                 "result": payload,
                 "severity": result.risk.severity if result.risk else None,
                 "risk_score": result.risk.risk_score if result.risk else None,
+                "diff": diff,
             }},
         )
     except Exception as e:
@@ -322,6 +335,71 @@ async def update_settings(body: SettingsIn):
     )
     await _load_settings_overrides()
     return {"ok": True, "updated": len(updates)}
+
+
+@api.post("/scans/{scan_id}/summary")
+async def generate_scan_summary(scan_id: str):
+    doc = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Scan not found")
+    if doc.get("status") != "completed":
+        raise HTTPException(400, "Scan not completed")
+    # Reuse cached summary if present
+    if doc.get("ai_summary") and doc.get("ai_summary", {}).get("text"):
+        return doc["ai_summary"]
+    summary = await generate_summary(doc)
+    await db.scans.update_one({"id": scan_id}, {"$set": {"ai_summary": summary}})
+    return summary
+
+
+@api.get("/scans/{scan_id}/report.pdf")
+async def get_report_pdf(scan_id: str, style: str = "exec"):
+    doc = await db.scans.find_one({"id": scan_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Scan not found")
+    if doc.get("status") != "completed" or not doc.get("result"):
+        raise HTTPException(400, "Scan not completed")
+    if style == "full":
+        # Re-use the polished HTML report and convert to PDF
+        from osint.models import ScanResult
+        from weasyprint import HTML
+        r = ScanResult(**doc["result"])
+        pdf_bytes = HTML(string=render_html(r)).write_pdf()
+        filename = f"osint-{scan_id}-full.pdf"
+    else:
+        ai_summary = (doc.get("ai_summary") or {}).get("text")
+        pdf_bytes = render_exec_pdf(doc, ai_summary=ai_summary)
+        filename = f"osint-{scan_id}-exec.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"inline; filename={filename}"},
+    )
+
+
+class TakedownIn(BaseModel):
+    brand: str
+    platform_id: str
+    url: str
+    handle: str | None = None
+    reasons: list[str] = Field(default_factory=list)
+    reporter_name: str = "[YOUR NAME]"
+    reporter_company: str = "[YOUR COMPANY]"
+    reporter_email: str = "[YOUR EMAIL]"
+
+
+@api.post("/takedown/draft")
+async def takedown_draft(body: TakedownIn):
+    return build_takedown(
+        brand=body.brand,
+        platform_id=body.platform_id,
+        url=body.url,
+        handle=body.handle,
+        reasons=body.reasons,
+        reporter_name=body.reporter_name,
+        reporter_company=body.reporter_company,
+        reporter_email=body.reporter_email,
+    )
 
 
 app.include_router(api)

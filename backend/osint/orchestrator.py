@@ -12,6 +12,7 @@ from osint.collectors.passive_subdomains import PassiveSubdomainCollector
 from osint.collectors.dorking import GoogleDorker
 from osint.collectors.social_monitor import SocialMonitor
 from osint.collectors.image_search import ImageSearcher
+from osint.collectors.github_leaks import GitHubLeakDorker
 
 from osint.processors.dns_records import DNSRecordCollector
 from osint.processors.dns_resolver import DNSResolver
@@ -30,6 +31,7 @@ from osint.enrichment.passive_dns_otx import PassiveDNSOTX
 from osint.enrichment.shodan_adapter import ShodanAdapter
 from osint.enrichment.shodan_search import ShodanSearcher
 from osint.enrichment.nvd_adapter import NVDAdapter
+from osint.enrichment.wayback import WaybackCollector
 
 
 ProgressCallback = Callable[[str, int, str], Awaitable[None]]
@@ -44,6 +46,8 @@ class Orchestrator:
         self.dorker = GoogleDorker()
         self.social = SocialMonitor(dorker=self.dorker)
         self.images = ImageSearcher()
+        self.github = GitHubLeakDorker(dorker=self.dorker)
+        self.wayback = WaybackCollector()
 
         self.dns_rec = DNSRecordCollector()
         self.dns_res = DNSResolver()
@@ -196,8 +200,14 @@ class Orchestrator:
         await _p("reputation", 92, "VirusTotal reputation")
         result.reputation = await self._safe(self.vt.lookup_domain(target))
 
+        await _p("wayback", 93, "Archive.org snapshot timeline")
+        wb = await self._safe(self.wayback.collect(target))
+        if wb:
+            from osint.models import WaybackTimeline
+            result.wayback = WaybackTimeline(**wb)
+
         if not req.skip_dorking:
-            await _p("dorking", 93, "Dorking")
+            await _p("dorking", 94, "Dorking")
             result.dorking = await self._safe(
                 self.dorker.run(target, custom_queries=req.dork_queries or None, use_defaults=True),
                 default=[],
@@ -207,6 +217,12 @@ class Orchestrator:
         # since they are separate features from SEO-style dorking.
         brand = brand_of(target)
         if brand and len(brand) >= 2:
+            await _p("github_leaks", 95, f"GitHub leak dorking: {brand}")
+            gh = await self._safe(self.github.run(target, per_query=8), default=[])
+            if gh:
+                from osint.models import GitHubLeakResult
+                result.github_leaks = [GitHubLeakResult(**g) for g in gh]
+
             await _p("social_monitor", 96, f"Social brand monitor: {brand}")
             result.social_monitor = await self._safe(self.social.run(
                 brand=brand,
@@ -275,6 +291,12 @@ class Orchestrator:
                 if d and d.entries:
                     result.directories.append(d)
 
+        await _p("wayback", 95, "Archive.org snapshot timeline")
+        wb = await self._safe(self.wayback.collect(apex_of(host)))
+        if wb:
+            from osint.models import WaybackTimeline
+            result.wayback = WaybackTimeline(**wb)
+
     # ───────────────────────── IP ─────────────────────────
     async def _ip_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
         ip = req.target
@@ -333,7 +355,6 @@ class Orchestrator:
 
     # ───────────────────────── SOCIAL MONITOR ─────────────────
     async def _social_monitor_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
-        # Allow users to paste a domain (e.g. "emcure.com") and auto-derive brand ("emcure")
         raw = req.target.strip()
         brand = brand_of(raw) if "." in raw else raw
         await _p("social_monitor", 15, f"Scanning 9 platforms for '{brand}'")
@@ -346,8 +367,15 @@ class Orchestrator:
         ))
         if res:
             result.social_monitor = res
-            await _p("social_monitor", 90,
+            await _p("social_monitor", 85,
                      f"{res.total_suspicious} suspicious / {res.total_hits} total hits")
+
+        # GitHub leak dorking using the same brand
+        await _p("github_leaks", 90, f"GitHub leak dorking: {brand}")
+        gh = await self._safe(self.github.run(brand, per_query=8), default=[])
+        if gh:
+            from osint.models import GitHubLeakResult
+            result.github_leaks = [GitHubLeakResult(**g) for g in gh]
 
     # ───────────────────────── IMAGE SEARCH ────────────────────
     async def _image_search_scan(self, req: ScanRequest, result: ScanResult, _p: ProgressCallback):
